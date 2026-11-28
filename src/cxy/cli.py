@@ -22,6 +22,11 @@ app.command(
     help="Write a cxy.toml from an existing CMake and Conan project.",
 )
 app.command(
+    "cxy.commands.build:configure",
+    name="configure",
+    help="Configure the build without compiling, for editors.",
+)
+app.command(
     "cxy.commands.build:build", name="build", help="Build the project, including its tests."
 )
 app.command("cxy.commands.build:run", name="run", help="Build and run the application.")

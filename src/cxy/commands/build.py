@@ -3,7 +3,7 @@ from typing import Annotated
 
 from cyclopts import Parameter
 
-from cxy.core import pipeline
+from cxy.core import pipeline, tools
 from cxy.core.project import Project
 
 
@@ -42,6 +42,17 @@ class Options(CommonOptions):
     defines: Annotated[tuple[str, ...], Parameter(name=["--define", "-D"], negative="")] = ()
     """A preprocessor definition for this build, NAME or NAME=value, added to those in [build].
     May be repeated."""
+
+
+def configure(*, options: CommonOptions | None = None) -> None:
+    """Resolve dependencies and configure the build, without compiling.
+
+    This writes build/compile_commands.json, which clangd and other editors' language servers
+    read, so that they work before the first build.
+    """
+    project = Project.find()
+    pipeline.configure(project, (options or CommonOptions()).to_core())
+    tools.status("Configured", project.manifest.name)
 
 
 def build(*, options: Options | None = None) -> None:

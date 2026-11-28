@@ -408,6 +408,27 @@ is none the C++ files are not checked, and the command fails.
 Project configuration can run code: cmake-lint reads `.cmake-format.py`, and gersemi can load
 extensions. Be careful when checking a project that you do not trust.
 
+## Editors
+
+Language servers based on clangd, as in Neovim, Helix, Vim with ALE or coc.nvim, VS Code's clangd
+extension, Zed and others, work in a cxy project without setup. Every build, test, run or lint
+copies the compile database to `build/compile_commands.json`, where clangd looks by itself:
+
+```sh
+cxy configure   # write it without compiling anything, such as after cloning
+```
+
+- It is the database of the last build configured, Debug or Release, and covers sources and tests.
+  clangd infers the flags of headers from a source beside them.
+- A `build/compile_commands.json` that cxy did not write, such as one from a CMake build of an
+  imported project, is left alone, and cxy says so once. Delete it to use cxy's.
+- With another `layout.build`, clangd won't find it by itself: add a `.clangd` file with
+  `CompileFlags: { CompilationDatabase: <layout.build> }`.
+- Microsoft's C/C++ extension for VS Code needs `C_Cpp.default.compileCommands` set to
+  `${workspaceFolder}/build/compile_commands.json`.
+- On Windows, clangd needs to find Visual C++'s headers; starting the editor from a Developer
+  Command Prompt is the surest way.
+
 ## Using cxy in an existing project
 
 In a CMake project that uses Conan, `cxy import` writes a `cxy.toml` that builds the same thing, so

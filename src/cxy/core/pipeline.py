@@ -566,7 +566,44 @@ def configure(
         isolated=isolated,
     )
     _configure(project, options, directory, text)
+    _share_database(project, directory)
     return directory
+
+
+EDITOR_DATABASE = "compile_commands.json"
+
+
+def _share_database(project: Project, directory: Path) -> None:
+    """Copy the compile database to the build directory, where clangd looks for it.
+
+    clangd searches the directories above each file, and a build directory in each, so
+    ``build/compile_commands.json`` serves the whole project. One that cxy did not write, such
+    as a CMake build's of an imported project, is left alone.
+    """
+    source = directory / EDITOR_DATABASE
+    if not source.is_file():
+        return
+    target = project.root / project.manifest.layout.build / EDITOR_DATABASE
+    record = project.build_dir / "editor.json"
+    try:
+        state = json.loads(record.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        state = {}
+    if not isinstance(state, dict):
+        state = {}
+    if target.is_file() and digest(target) != state.get("written"):
+        current = digest(target)
+        if current != state.get("left"):
+            tools.status(
+                "Note",
+                f"{target.relative_to(project.root).as_posix()} was not written by cxy, so "
+                "editors use it rather than cxy's; delete it to use cxy's",
+            )
+            write_if_changed(record, json.dumps({**state, "left": current}))
+        return
+    # The paths in it are absolute, so it works from anywhere.
+    write_if_changed(target, source.read_text(encoding="utf-8"))
+    write_if_changed(record, json.dumps({"written": digest(target)}))
 
 
 def host_settings(project: Project, options: BuildOptions, directory: Path) -> dict[str, str]:

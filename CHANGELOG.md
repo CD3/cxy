@@ -4,6 +4,9 @@
 
 ### Added
 
+- Editors with clangd work without setup: builds copy the compile database to
+  `build/compile_commands.json`, where clangd looks, and `cxy configure` writes it without
+  compiling.
 - `[when.'<condition>']` tables in `cxy.toml` add definitions and flags for some platforms,
   compilers or build types, such as `[when.windows.build]` or `[when.msvc.lib.core]`. Managed
   builds test them against the Conan profile, and `cxy export` writes them as CMake conditions.

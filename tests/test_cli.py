@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -939,3 +940,41 @@ def test_ctest(tmp_path):
     assert result.returncode != 0
     assert re.search(r"1 tests? failed out of 4\n", result.stdout)
     assert passed("--", "--rerun-failed") == 1
+
+
+# clangd is not a dependency of cxy; set CXY_TEST_CLANGD to one, or have it on PATH.
+CLANGD = os.environ.get("CXY_TEST_CLANGD") or shutil.which("clangd")
+
+
+@pytest.mark.e2e
+@pytest.mark.skipif(CLANGD is None, reason="needs clangd")
+def test_editors_find_the_compile_commands(tmp_path):
+    assert CLANGD is not None
+    cxy("new", "demo", cwd=tmp_path)
+    project = tmp_path / "demo"
+    configured = cxy("configure", cwd=project)
+    assert configured.returncode == 0, configured.stdout + configured.stderr
+    database = project / "build" / "compile_commands.json"
+    assert database.is_file()
+    # Nothing was compiled.
+    programs = project / "build" / "cxy" / "debug" / "bin"
+    assert not programs.exists() or not any(programs.iterdir())
+
+    # clangd finds it by itself, for sources, headers and tests.
+    for name in ("lib/greeting.cpp", "include/demo/greeting.hpp", "tests/greeting_test.cpp"):
+        check = subprocess.run(
+            [CLANGD, f"--check={name}"], cwd=project, capture_output=True, text=True
+        )
+        assert "Loaded compilation database" in check.stderr, check.stderr
+        assert "All checks completed, 0 errors" in check.stderr, check.stderr
+
+    # One that cxy did not write is left alone, with a note the first time.
+    database.write_text("[]\n")
+    again = cxy("configure", "--refresh", cwd=project)
+    assert again.returncode == 0, again.stderr
+    assert "was not written by cxy" in again.stderr
+    assert database.read_text() == "[]\n"
+    assert "was not written by cxy" not in cxy("configure", "--refresh", cwd=project).stderr
+    database.unlink()
+    assert cxy("configure", cwd=project).returncode == 0
+    assert json.loads(database.read_text())

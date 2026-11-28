@@ -10,18 +10,15 @@ project's CMake or Conan files have changed. Designed in `import-update.md`.
 
 ## Editor tooling
 
-Code completers and linters in Vim, Neovim and Helix should work in a cxy project without any
-setup. Most of them use clangd, which needs a compile database.
+Done for clangd: builds copy the compile database to `build/compile_commands.json`, which clangd
+finds by itself, and `cxy configure` writes it without compiling. What is left:
 
-- Today `compile_commands.json` is written to the build directory, under `build/cxy`, where
-  clangd doesn't look.
-- Options: link or copy it to the project root, or write a `.clangd` file that sets
-  `CompilationDatabase` to the build directory.
-- The database should exist before the first build, for example after `cxy build` only
-  configures, or after a dedicated command such as `cxy editor` or `cxy setup`.
-- Headers aren't in the database. clangd infers their flags, which usually works.
-- Check what Helix's and Neovim's default language-server settings expect. Vim users may run
-  clangd through ALE or coc.nvim.
+- CI runs the clangd test only where clangd is installed. Installing a pinned clangd in CI, for
+  example the `clangd` Python package, would cover Windows, where it hasn't been tried with
+  Visual C++'s compile commands.
+- Projects with another `layout.build` need a `.clangd` file; cxy could offer to write one.
+- Microsoft's C/C++ extension for VS Code needs a setting, which cxy could write to
+  `.vscode/settings.json` on request.
 
 ## Install command
 
