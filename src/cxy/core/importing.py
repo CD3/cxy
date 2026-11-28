@@ -18,7 +18,7 @@ from typing import Any
 
 import tomlkit
 
-from cxy.core import closure, imported, merging, pipeline, testing, tools
+from cxy.core import closure, conditions, genex, imported, merging, pipeline, testing, tools
 from cxy.core import manifest as manifests
 from cxy.core.errors import CxyError
 from cxy.core.manifest import STANDARDS, Kind, Layout, Manifest, OptionValue
@@ -136,6 +136,13 @@ if(NOT _cxy_import_listing)
             _cxy_import_array(values ${values})
             string(APPEND entry ", \"${field}\": ${values}")
           endforeach()
+        elseif(NOT type STREQUAL "UTILITY")
+          # As written, with generator expressions, which the File API gives evaluated.
+          foreach(property IN ITEMS COMPILE_DEFINITIONS COMPILE_OPTIONS LINK_OPTIONS)
+            _cxy_import_property(values "${target}" ${property})
+            _cxy_import_array(values ${values})
+            string(APPEND entry ", \"${property}\": ${values}")
+          endforeach()
         endif()
         string(APPEND entries "${separator}${entry}}")
         set(separator ",\n")
@@ -207,7 +214,12 @@ class Target:
     """The project's targets that it depends on."""
 
     unreadable: tuple[str, ...] = ()
-    """What an interface library passes on with generator expressions that cxy cannot read."""
+    """What it is built with, or an interface library passes on, using generator expressions
+    that cxy cannot read."""
+
+    conditional: tuple[tuple[str, str, str], ...] = ()
+    """Settings that it has only under a condition: the condition as a [when] table names it,
+    the key of the setting, such as "flags", and the value."""
 
     received: tuple[str, ...] = ()
     """Definitions from the project's own libraries that it links."""
@@ -288,10 +300,13 @@ def import_project(
     update: bool = False,
     resolve: str | None = None,
     choose: Choose | None = None,
+    any_configuration: bool = False,
 ) -> None:
     """Write a cxy.toml for the project, or with ``update``, merge the project's changes into it.
 
     ``resolve`` ("yours" or "upstream") decides every conflict; otherwise ``choose`` is asked.
+    An update with another configuration than the last import's is an error, unless
+    ``any_configuration``.
     """
     target = root / manifests.FILENAME
     if update and not target.exists():
@@ -319,18 +334,24 @@ def import_project(
     if toolchain is None:
         raise CxyError("Conan did not write conan_toolchain.cmake")
     _configure(root, directory / "cmake", toolchain, options)
+    configuration = host_configuration(graph)
     cmake = read_cmake(
-        directory / "cmake", root, toolchain.read_text(encoding="utf-8"), [directory]
+        directory / "cmake",
+        root,
+        toolchain.read_text(encoding="utf-8"),
+        [directory],
+        # Imports configure a Debug build.
+        {**configuration, "build_type": "Debug"} if configuration else None,
     )
     text = propose(root, recipe, cmake, findings, conan_provides(graph))
-    record = imported.Record.of(root, text, [recipe_path.name, *cmake.inputs])
+    record = imported.Record.of(root, text, [recipe_path.name, *cmake.inputs], configuration)
 
     for problem in findings.problems:
         tools.status("Problem", problem)
     for warning in findings.warnings:
         tools.status("Warning", warning)
     if update:
-        _update(root, text, record, findings, dry_run, force, resolve, choose)
+        _update(root, text, record, findings, dry_run, force, resolve, choose, any_configuration)
         return
     if dry_run or (findings.problems and not force):
         print(text, end="", flush=True)
@@ -362,6 +383,7 @@ def _update(
     force: bool,
     resolve: str | None,
     choose: Choose | None,
+    any_configuration: bool = False,
 ) -> None:
     """Merge a new proposal into the existing cxy.toml, using the last one as the base."""
     target = root / manifests.FILENAME
@@ -373,7 +395,31 @@ def _update(
             f"there is no {imported.FILENAME} from an earlier import, so every difference "
             "from the project is a conflict",
         )
-    plan = merging.plan(previous.proposed if previous else None, yours, text)
+    elif (
+        previous.configuration
+        and record.configuration
+        and previous.configuration != record.configuration
+    ):
+        before = imported.describe(previous.configuration)
+        now = imported.describe(record.configuration)
+        if not any_configuration:
+            raise CxyError(
+                f"{manifests.FILENAME} was last imported on {before}, but this import is on "
+                f"{now}, so what the project does only on one of them would look like a change; "
+                "import with a profile like the last one, or use --any-configuration to merge "
+                "anyway"
+            )
+        tools.status("Note", f"merging an import on {now} into one on {before}")
+
+    # Imports configure a Debug build.
+    def absorbed(proposal: str, configuration: Mapping[str, str]) -> str:
+        if not configuration:
+            return proposal
+        return merging.absorb(proposal, yours, {**configuration, "build_type": "Debug"})
+
+    base = absorbed(previous.proposed, previous.configuration) if previous else None
+    proposal = absorbed(text, record.configuration)
+    plan = merging.plan(base, yours, proposal)
     if dry_run:
         for change in plan.changes:
             tools.status("Would update", merging.describe(change))
@@ -411,7 +457,7 @@ def _update(
         if upstream:
             changes.append(conflict.taking_upstream())
 
-    merged = merging.apply(yours, text, changes) if changes else yours
+    merged = merging.apply(yours, proposal, changes) if changes else yours
     try:
         Project(root, manifests.parse(merged)).sources()
     except CxyError as error:
@@ -425,6 +471,15 @@ def _update(
         tools.status("Updated", merging.describe(change))
     if not changes:
         tools.status("Up to date", f"{manifests.FILENAME} matches the project")
+
+
+def host_configuration(install_output: str) -> dict[str, str]:
+    """The host settings that conditions test, from ``conan install --format=json`` output."""
+    try:
+        settings = json.loads(install_output)["graph"]["nodes"]["0"].get("settings") or {}
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return {}
+    return {key: str(settings[key]) for key in ("os", "compiler") if key in settings}
 
 
 def _install(root: Path, recipe: Path, output: Path, options: BuildOptions) -> str:
@@ -642,11 +697,17 @@ def _assign_options(
 
 
 def read_cmake(
-    build: Path, root: Path, toolchain: str, ignored: Sequence[Path] = ()
+    build: Path,
+    root: Path,
+    toolchain: str,
+    ignored: Sequence[Path] = (),
+    configuration: Mapping[str, str] | None = None,
 ) -> CMakeProject:
     """Read a configured build's File API replies.
 
     Files in ``ignored`` directories, such as cxy's own, do not count as the project's.
+    ``configuration`` has the Conan host settings it was configured with, with which the
+    settings that depend on generator expressions are read.
     """
     reply = build / ".cmake" / "api" / "v1" / "reply"
     indexes = sorted(reply.glob("index-*.json"))
@@ -686,7 +747,10 @@ def read_cmake(
         targets.append(replace(target, links=tuple(links)))
     listing = build / _TARGETS_FILE
     if listing.is_file():
-        targets = _with_interface_libraries(targets, _json(listing), project_path)
+        listed = _json(listing)
+        targets = _with_interface_libraries(targets, listed, project_path)
+        if configuration:
+            targets = _with_conditions(targets, listed, configuration)
 
     mentions = False
     read: list[str] = []
@@ -860,6 +924,67 @@ def _with_interface_libraries(
     return result
 
 
+_CONDITIONAL_PROPERTIES = {
+    "COMPILE_DEFINITIONS": "defines",
+    "COMPILE_OPTIONS": "flags",
+    "LINK_OPTIONS": "link-flags",
+}
+
+
+def _with_conditions(
+    targets: Sequence[Target],
+    listing: Sequence[Mapping[str, Any]],
+    configuration: Mapping[str, str],
+) -> list[Target]:
+    """Read the settings that compiled targets have only under conditions.
+
+    The File API gives only the values that hold for this configuration, as if they always
+    did, and none of the others. The hook's listing has the properties as written.
+    """
+    entries = {entry["name"]: entry for entry in listing}
+    result = []
+    for target in targets:
+        entry = entries.get(target.name)
+        if entry is None or _is_interface(target):
+            result.append(target)
+            continue
+        own = {
+            "defines": list(target.definitions),
+            "flags": list(target.flags),
+            "link-flags": list(target.link_flags),
+        }
+        conditional: list[tuple[str, str, str]] = []
+        unreadable: list[str] = list(target.unreadable)
+        for name, key in _CONDITIONAL_PROPERTIES.items():
+            for item in genex.rejoin(entry.get(name, [])):
+                try:
+                    read = genex.read(item)
+                except genex.Unreadable:
+                    if "$<" in item:
+                        unreadable.append(item)
+                    continue
+                if read is None or read.condition is None:
+                    continue
+                for value in read.value.split(";"):
+                    if not value:
+                        continue
+                    conditional.append((genex.text(read.condition), key, value))
+                    # The File API gave it as if it always applied.
+                    if conditions.evaluate(read.condition, configuration) and value in own[key]:
+                        own[key].remove(value)
+        result.append(
+            replace(
+                target,
+                definitions=tuple(own["defines"]),
+                flags=tuple(own["flags"]),
+                link_flags=tuple(own["link-flags"]),
+                conditional=tuple(dict.fromkeys(conditional)),
+                unreadable=tuple(dict.fromkeys(unreadable)),
+            )
+        )
+    return result
+
+
 def _cmake_options(entries: Sequence[Mapping[str, Any]]) -> dict[str, str]:
     """Return the project's boolean cache options, which option() creates."""
     found = {}
@@ -910,8 +1035,9 @@ def propose(
 
     for target in targets:
         if target.unreadable:
+            verb = "passes on" if _is_interface(target) else "is built with"
             findings.problems.append(
-                f"{target.name} passes on what cxy cannot read: {' '.join(target.unreadable)}"
+                f"{target.name} {verb} what cxy cannot read: {' '.join(target.unreadable)}"
             )
     targets = _received(targets, findings)
     # The options an interface library passes on were reported with what receives them.
@@ -1516,6 +1642,70 @@ def _carry_settings(
             table = {"shared": True, **table}
         if table:
             document[section] = table
+    _carry_conditions(mapped, everything, compiling, linked, document, named, findings)
+
+
+def _carry_conditions(
+    mapped: Sequence[Mapped],
+    everything: Sequence[Target],
+    compiling: Sequence[Target],
+    linked: Sequence[Target],
+    document: tomlkit.TOMLDocument,
+    named: bool,
+    findings: Findings,
+) -> None:
+    """Write [when] tables for the settings that targets have only under conditions."""
+    items = {item.target.name: item for item in mapped}
+    has = {target.name: set(target.conditional) for target in everything}
+    when: dict[str, dict[tuple[str, ...], dict[str, list[str]]]] = {}
+
+    def put(condition: str, path: tuple[str, ...], key: str, value: str) -> None:
+        values = when.setdefault(condition, {}).setdefault(path, {}).setdefault(key, [])
+        if value not in values:
+            values.append(value)
+
+    for entry in dict.fromkeys(c for t in everything for c in t.conditional):
+        condition, key, value = entry
+        if key == "defines" and not manifests.is_definition(value):
+            findings.problems.append(
+                f"cxy cannot set -D{value}, which is not NAME or NAME=value, when {condition}"
+            )
+            continue
+        # As for other settings: what everything has goes in [build].
+        group = linked if key == "link-flags" else compiling
+        if group and all(entry in has[t.name] for t in group):
+            put(condition, ("build",), key, value)
+            continue
+        for target in everything:
+            if entry not in has[target.name]:
+                continue
+            item = items.get(target.name)
+            if item is None or (key == "link-flags" and item.kind is Kind.LIBRARY):
+                what = "linked" if key == "link-flags" else "compiled"
+                findings.problems.append(
+                    f"{target.name} is {what} with {value} when {condition}, which cxy cannot "
+                    "set for it"
+                )
+                continue
+            section = "lib" if item.kind is Kind.LIBRARY else "bin"
+            put(condition, (section, item.name) if named else (section,), key, value)
+    if not when:
+        return
+    tables = tomlkit.table(is_super_table=True)
+    for condition, places in when.items():
+        within = tomlkit.table(is_super_table=True)
+        for path, values in places.items():
+            table = tomlkit.table()
+            for key, value in values.items():
+                table[key] = value
+            if len(path) == 1:
+                within[path[0]] = table
+            else:
+                if path[0] not in within:
+                    within[path[0]] = tomlkit.table(is_super_table=True)
+                within[path[0]][path[1]] = table
+        tables[condition] = within
+    document["when"] = tables
 
 
 def _check_inherited(targets: Sequence[Target], provided: Provided, findings: Findings) -> None:

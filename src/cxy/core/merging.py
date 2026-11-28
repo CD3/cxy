@@ -10,6 +10,7 @@ both, differently, is a conflict.
 import copy
 import json
 import re
+import tomllib
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -17,6 +18,9 @@ from typing import Any
 import tomlkit
 from tomlkit.container import Container, OutOfOrderTableProxy
 from tomlkit.items import Table
+
+from cxy.core import conditions
+from cxy.core.errors import CxyError
 
 Path = tuple[str, ...]
 
@@ -101,6 +105,67 @@ def apply(yours: str, upstream: str, changes: Sequence[Change]) -> str:
         if not table.is_super_table():
             table.add(tomlkit.nl())  # Before the next table's header.
     return tomlkit.dumps(document).rstrip("\n") + "\n"
+
+
+_LISTS = ("defines", "flags", "link-flags", "system-libs")
+
+
+def absorb(text: str, yours: str, configuration: Mapping[str, str]) -> str:
+    """Remove from a proposal's lists the values that the [when] tables in yours give under a
+    configuration, so that moving a value into one of them doesn't look like a change.
+
+    For example, with "/W4" moved from build.flags into [when.msvc.build], an import with MSVC
+    proposes build.flags without it.
+    """
+    if not configuration:
+        return text
+    try:
+        when = tomllib.loads(yours).get("when", {})
+    except tomllib.TOMLDecodeError:
+        return text
+    given: dict[Path, set[str]] = {}
+    for condition, table in when.items() if isinstance(when, dict) else ():
+        try:
+            holds = conditions.evaluate(conditions.parse(condition), configuration)
+        except CxyError:
+            continue
+        if holds and isinstance(table, dict):
+            for path, values in _lists(table):
+                given.setdefault(path, set()).update(values)
+    if not given:
+        return text
+    document = tomlkit.parse(text)
+    changed = False
+    for (*path, key), values in given.items():
+        container: Any = document
+        for part in path:
+            container = container.get(part) if hasattr(container, "get") else None
+        if not hasattr(container, "get") or not isinstance(container.get(key), list):
+            continue
+        current = list(container[key])
+        kept = [value for value in current if value not in values]
+        if len(kept) == len(current):
+            continue
+        changed = True
+        if kept:
+            container[key] = kept
+        else:
+            del container[key]
+    return tomlkit.dumps(document) if changed else text
+
+
+def _lists(table: Mapping[str, Any]) -> Iterator[tuple[Path, list[str]]]:
+    """The lists of settings in a [when] table, by the path of the same setting without it."""
+    for section in ("build", "lib", "bin"):
+        part = table.get(section)
+        if not isinstance(part, dict):
+            continue
+        named = {k: v for k, v in part.items() if isinstance(v, dict)}
+        places = [((section, name), value) for name, value in named.items()] or [((section,), part)]
+        for path, values in places:
+            for key in _LISTS:
+                if isinstance(values.get(key), list):
+                    yield (*path, key), [str(v) for v in values[key]]
 
 
 def settings(text: str) -> dict[Path, Any]:

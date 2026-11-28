@@ -1,5 +1,9 @@
-from cxy.core import merging
+import pytest
+
+from cxy.core import importing, merging
+from cxy.core.errors import CxyError
 from cxy.core.imported import Record
+from cxy.core.importing import Findings, host_configuration
 from cxy.core.merging import MISSING, Change, Conflict
 
 BASE = """\
@@ -120,7 +124,6 @@ def test_no_answer_about_a_conflict(monkeypatch):
     import pytest
 
     from cxy.commands import importing
-    from cxy.core.errors import CxyError
 
     def closed(prompt):
         raise EOFError
@@ -139,3 +142,50 @@ def test_conditions_you_wrote_are_kept():
     merged = merging.apply(yours, upstream, plan.changes)
     assert merged.endswith("[when.'any(gcc, clang)'.lib.core]\nflags = [\"-Wall\"]  # mine\n")
     assert 'defines = ["X", "Y"]' in merged
+
+
+def test_update_on_another_configuration(tmp_path):
+    (tmp_path / "cxy.toml").write_text(BASE)
+    Record(BASE, {}, {"os": "Linux", "compiler": "gcc"}).save(tmp_path)
+    upstream = BASE.replace('defines = ["X"]', 'defines = ["X", "WIN"]')
+    record = Record(upstream, {}, {"os": "Windows", "compiler": "msvc"})
+
+    def update(**options):
+        importing._update(
+            tmp_path, upstream, record, Findings(), False, False, None, None, **options
+        )
+
+    with pytest.raises(CxyError, match="last imported on Linux with gcc, but this import is on"):
+        update()
+    assert (tmp_path / "cxy.toml").read_text() == BASE
+    update(any_configuration=True)
+    assert 'defines = ["X", "WIN"]' in (tmp_path / "cxy.toml").read_text()
+    saved = Record.load(tmp_path)
+    assert saved is not None and saved.configuration == {"os": "Windows", "compiler": "msvc"}
+
+
+def test_host_configuration():
+    graph = (
+        '{"graph": {"nodes": {"0": {"settings": {"os": "Linux", "compiler": "gcc", "arch": "x"}}}}}'
+    )
+    assert host_configuration(graph) == {"os": "Linux", "compiler": "gcc"}
+    assert host_configuration("{}") == {}
+
+
+def test_values_moved_into_when_tables():
+    base = BASE + '\n[build]\nflags = ["/W4", "/EHsc"]\n'
+    yours = BASE + '\n[build]\nflags = ["/EHsc"]\n\n[when.msvc.build]\nflags = ["/W4"]\n'
+    upstream = BASE + '\n[build]\nflags = ["/W4", "/EHsc", "/utf-8"]\n'
+    msvc = {"os": "Windows", "compiler": "msvc", "build_type": "Debug"}
+    # Without absorbing, moving /W4 conflicts with upstream's new flag.
+    assert merging.plan(base, yours, upstream).conflicts
+    plan = merging.plan(
+        merging.absorb(base, yours, msvc), yours, merging.absorb(upstream, yours, msvc)
+    )
+    assert plan.conflicts == []
+    assert plan.changes == [Change(("build", "flags"), ["/EHsc"], ["/EHsc", "/utf-8"])]
+    # Elsewhere the [when] table doesn't apply, so nothing is absorbed.
+    assert merging.absorb(upstream, yours, {"os": "Linux", "compiler": "gcc"}) == upstream
+    # A list left empty goes.
+    alone = BASE + '\n[when.msvc.lib.core]\ndefines = ["X"]\n'
+    assert 'defines = ["X"]' not in merging.absorb(BASE, alone, msvc)

@@ -8,7 +8,7 @@ project's CMake or Conan files have changed since.
 import hashlib
 import json
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from cxy.core.errors import CxyError
@@ -26,6 +26,9 @@ class Record:
     inputs: Mapping[str, str]
     """The hash of each file it read, by its path relative to the project root."""
 
+    configuration: Mapping[str, str] = field(default_factory=dict)
+    """The Conan host settings it imported with that conditions can test, os and compiler."""
+
     @classmethod
     def load(cls, root: Path) -> "Record | None":
         path = root / FILENAME
@@ -33,7 +36,10 @@ class Record:
             return None
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            version, record = data["version"], cls(data["proposed"], dict(data["inputs"]))
+            version = data["version"]
+            record = cls(
+                data["proposed"], dict(data["inputs"]), dict(data.get("configuration", {}))
+            )
         except (OSError, ValueError, KeyError, TypeError) as error:
             raise CxyError(f"cannot read {path}: {error}; delete it to import again") from error
         if version != _VERSION:
@@ -41,16 +47,36 @@ class Record:
         return record
 
     @classmethod
-    def of(cls, root: Path, proposed: str, inputs: Iterable[str]) -> "Record":
-        return cls(proposed, {name: _hash(root / name) for name in sorted(set(inputs))})
+    def of(
+        cls,
+        root: Path,
+        proposed: str,
+        inputs: Iterable[str],
+        configuration: Mapping[str, str] | None = None,
+    ) -> "Record":
+        hashes = {name: _hash(root / name) for name in sorted(set(inputs))}
+        return cls(proposed, hashes, dict(configuration or {}))
 
     def save(self, root: Path) -> bool:
-        data = {"version": _VERSION, "proposed": self.proposed, "inputs": dict(self.inputs)}
+        data: dict[str, object] = {
+            "version": _VERSION,
+            "proposed": self.proposed,
+            "inputs": dict(self.inputs),
+        }
+        if self.configuration:
+            data["configuration"] = dict(self.configuration)
         return write_if_changed(root / FILENAME, json.dumps(data, indent=2) + "\n")
 
     def changed(self, root: Path) -> list[str]:
         """The files read by the import that have changed or gone since."""
         return [name for name, digest in self.inputs.items() if _hash(root / name) != digest]
+
+
+def describe(configuration: Mapping[str, str]) -> str:
+    """Name a configuration, as in "Linux with gcc"."""
+    return f"{configuration.get('os', 'an unknown system')} with " + configuration.get(
+        "compiler", "an unknown compiler"
+    )
 
 
 def _hash(path: Path) -> str:

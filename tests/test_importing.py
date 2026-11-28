@@ -825,3 +825,123 @@ def test_import_update(tmp_path):
     core = next(c for c in manifests.load(manifest_path).components if c.name == "core")
     assert core.settings.defines == ("CORE_FASTER",)
     assert cxy("import", "--update", cwd=tmp_path).stderr.count("Up to date") == 1
+
+
+def test_settings_under_conditions():
+    listing = [
+        {
+            "name": "core",
+            "type": "STATIC_LIBRARY",
+            "directory": "/p",
+            "links": [],
+            "COMPILE_OPTIONS": [
+                "-O1",
+                "$<$<CXX_COMPILER_ID:GNU>:-Wall>",
+                "$<$<CXX_COMPILER_ID:MSVC>:/W4",
+                "/WX>",
+            ],
+            "COMPILE_DEFINITIONS": ["$<$<CONFIG:Debug>:TRACE>", "$<$<BOOL:x>:Y>"],
+            "LINK_OPTIONS": [],
+        }
+    ]
+    target = Target("core", "STATIC_LIBRARY", flags=("-O1", "-Wall"), definitions=("TRACE",))
+    linux = {"os": "Linux", "compiler": "gcc", "build_type": "Debug"}
+    [core] = importing._with_conditions([target], listing, linux)
+    # The File API gave the values that hold here as if they always did.
+    assert (core.flags, core.definitions) == (("-O1",), ())
+    assert core.conditional == (
+        ('build_type = "Debug"', "defines", "TRACE"),
+        ("gcc", "flags", "-Wall"),
+        ("msvc", "flags", "/W4"),
+        ("msvc", "flags", "/WX"),
+    )
+    assert core.unreadable == ("$<$<BOOL:x>:Y>",)
+
+
+def test_conditions_are_carried(tmp_path):
+    write(
+        tmp_path, {"include/a.hpp": "", "lib/a.cpp": "", "src/main.cpp": "", "tests/t.cpp": GTEST}
+    )
+    msvc = ("msvc", "flags", "/W4")
+    manifest, findings = propose(
+        tmp_path,
+        [
+            Target(
+                "a",
+                "STATIC_LIBRARY",
+                sources=("lib/a.cpp",),
+                includes=("include",),
+                conditional=(msvc, ("linux", "link-flags", "-pthread")),
+            ),
+            Target(
+                "demo",
+                "EXECUTABLE",
+                "demo",
+                ("src/main.cpp",),
+                conditional=(msvc, ("windows", "defines", "WINAPP")),
+            ),
+            Target(
+                "tests",
+                "EXECUTABLE",
+                sources=("tests/t.cpp",),
+                conditional=(msvc, ("gcc", "flags", "-g3")),
+            ),
+        ],
+    )
+    windows = manifest.resolve({"os": "Windows", "compiler": "msvc", "build_type": "Debug"})
+    assert windows.build.flags == ("/W4",)
+    assert windows.program.defines == ("WINAPP",)
+    assert [c.text for c in manifest.when] == ["msvc", "windows"]
+    problems = "\n".join(findings.problems)
+    assert "a is linked with -pthread when linux, which cxy cannot set for it" in problems
+    assert "tests is compiled with -g3 when gcc" in problems
+
+
+GENEX_CMAKELISTS = """\
+cmake_minimum_required(VERSION 3.17)
+project(Demo VERSION 1.0 LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+add_compile_options($<$<CXX_COMPILER_ID:MSVC>:/W4> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wall>)
+add_executable(demo src/main.cpp)
+target_compile_definitions(demo PRIVATE
+  $<$<PLATFORM_ID:Windows>:ON_WINDOWS> $<$<NOT:$<PLATFORM_ID:Windows>>:ON_OTHER>)
+"""
+
+GENEX_FILES = {
+    "CMakeLists.txt": GENEX_CMAKELISTS,
+    "src/main.cpp": "#include <cstdio>\nint main() {\n"
+    '#ifdef ON_WINDOWS\n    std::puts("windows");\n#endif\n'
+    '#ifdef ON_OTHER\n    std::puts("other");\n#endif\n}\n',
+    "conanfile.txt": "[requires]\n",
+}
+
+
+@pytest.mark.e2e
+def test_import_generator_expressions(tmp_path):
+    write(tmp_path, GENEX_FILES)
+    result = cxy("import", cwd=tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    manifest = manifests.load(tmp_path / "cxy.toml")
+    windows = sys.platform == "win32"
+    # Both branches are kept, not only the one that holds here.
+    assert {c.text for c in manifest.when} == {"msvc", "not(msvc)", "windows", "unix"}
+    assert manifest.build == manifests.Settings()
+    on_windows = manifest.resolve({"os": "Windows", "compiler": "msvc", "build_type": "Debug"})
+    assert on_windows.build.flags == ("/W4",) and on_windows.build.defines == ("ON_WINDOWS",)
+    on_linux = manifest.resolve({"os": "Linux", "compiler": "gcc", "build_type": "Debug"})
+    assert on_linux.build.flags == ("-Wall",) and on_linux.build.defines == ("ON_OTHER",)
+    record = json.loads((tmp_path / "cxy-import.json").read_text())
+    assert set(record["configuration"]) == {"os", "compiler"}
+    assert (record["configuration"]["os"] == "Windows") == windows
+    run = cxy("run", cwd=tmp_path)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert run.stdout.splitlines()[-1] == ("windows" if windows else "other")
+
+    # A setting the team adds under a condition arrives with an update.
+    (tmp_path / "CMakeLists.txt").write_text(
+        GENEX_CMAKELISTS + "target_compile_definitions(demo PRIVATE $<$<CONFIG:Debug>:TRACE>)\n"
+    )
+    update = cxy("import", "--update", cwd=tmp_path)
+    assert update.returncode == 0, update.stdout + update.stderr
+    debug = manifests.load(tmp_path / "cxy.toml").resolve({"build_type": "Debug"})
+    assert "TRACE" in debug.build.defines

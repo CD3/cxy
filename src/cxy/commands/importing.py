@@ -15,6 +15,7 @@ def import_(
     resolve: Literal["yours", "upstream"] | None = None,
     dry_run: Annotated[bool, Parameter(negative="")] = False,
     force: Annotated[bool, Parameter(negative="")] = False,
+    any_configuration: Annotated[bool, Parameter(negative="")] = False,
     profile: str = "default",
     verbose: Annotated[bool, Parameter(name=["--verbose", "-v"], negative="")] = False,
 ) -> None:
@@ -35,6 +36,9 @@ def import_(
         Print the cxy.toml instead of writing it; with --update, the changes and conflicts.
     force
         Write cxy.toml even if cxy would build the project differently.
+    any_configuration
+        With --update, merge even if the last import was on another system or compiler, so
+        that what the project does only on one of them looks like a change.
     profile
         Conan profile for the host and build contexts.
     verbose
@@ -47,6 +51,7 @@ def import_(
         force=force,
         update=update,
         resolve=resolve,
+        any_configuration=any_configuration,
         # On Windows the null device counts as a terminal, so check both ends.
         choose=_ask if sys.stdin.isatty() and sys.stdout.isatty() else None,
     )

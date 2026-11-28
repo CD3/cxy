@@ -1,7 +1,7 @@
 # Design: conditional settings
 
-Status: phases 1 to 3 are implemented, with the decisions at the end. Phase 4 is proposed.
-Phase 1 differs from the proposal in these ways:
+Status: implemented, in four phases, with the decisions at the end. Phase 1 differs from the
+proposal in these ways:
 
 - Conditions can test only `os`, `compiler` and `build_type`, the settings that the exported
   CMake can test too. `arch` and the others need more thought, and the `msvc-like` condition and
@@ -42,6 +42,22 @@ Phase 3 differs in these ways:
   one directory in two `[when]` tables: `any(...)` says the same.
 - Files in conditional directories are formatted everywhere, but clang-tidy checks them only on
   platforms that compile them, since it reads the build's compile commands.
+
+Phase 4 differs in these ways:
+
+- The hook dumps the `COMPILE_DEFINITIONS`, `COMPILE_OPTIONS` and `LINK_OPTIONS` of compiled
+  targets, which include what the directory's `add_compile_options` and the like give them when
+  they are created. It doesn't read what project libraries pass on, which is still compared as
+  evaluated values.
+- `$<COMPILE_LANGUAGE:CXX>` always holds and `$<COMPILE_LANGUAGE:C>` never does, since cxy
+  compiles only C++. A condition that can never hold is dropped, and a value that holds where
+  you import is removed from the evaluated settings that the File API gives, once.
+- Conditional values that every target has go in `[when.X.build]`, as for other settings;
+  otherwise in the components' tables. Those that only tests have, and libraries' link options,
+  are problems.
+- Imports configure a Debug build, so moved values are absorbed under the recorded system and
+  compiler with `build_type = "Debug"`. The configuration is the root's settings in Conan's
+  graph, so recording it costs nothing.
 
 ## Problem
 

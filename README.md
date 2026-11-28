@@ -419,8 +419,12 @@ about each target with its File API. The File API leaves out interface libraries
 instead.
 
 It finds the dependencies, their options and overrides, the C++ standard, which directories hold
-the libraries, programs, headers and tests, which libraries each uses, the test framework, and the definitions and compiler
-options that the project sets, which go in `[build]`, `[lib]` and `[bin]`. An interface library
+the libraries, programs, headers and tests, which libraries each uses, the test framework, and the definitions, compiler
+options and link options that the project sets, which go in `[build]`, `[lib]` and `[bin]`. Those
+that the project sets with generator expressions on the compiler, the platform or the build type,
+such as `$<$<CXX_COMPILER_ID:MSVC>:/W4>`, go in `[when]` tables, including those that don't apply
+where you import. Conditions in CMake code, such as `if(WIN32)`, can't be read, so only what
+applies where you import is found. An interface library
 with headers in the project is a header-only library, with the definitions it passes on. Anything that cxy would build
 differently is a problem, and then `cxy.toml` is written only with `--force`:
 
@@ -430,7 +434,9 @@ differently is a problem, and then `cxy.toml` is written only with `--force`:
 - files that one of them compiles and cxy would not, or the reverse;
 - compile definitions and options that cxy cannot give the same targets, such as one only for the
   tests, or a library's definition that the application does not get but uses;
-- link options;
+- link options of a library, or only of the tests;
+- generator expressions that a `[when]` table cannot say, such as `$<BOOL:…>` or
+  `$<TARGET_FILE:…>`;
 - what an interface library passes on that cxy cannot: compiler options, generator expressions
   other than `$<BUILD_INTERFACE:…>` and `$<INSTALL_INTERFACE:…>`, and definitions from one with
   no headers in the project;
@@ -462,6 +468,14 @@ and removals. Comments and formatting are kept. A setting changed on both sides,
 conflict: cxy shows the three values and asks which to use. Without a terminal, such as in CI, it
 lists the conflicts and changes nothing; `--resolve yours` or `--resolve upstream` decides them
 all. The problems that importing finds still need `--force`.
+
+Your own `[when]` tables are kept like any other setting. A value that you moved into one, such as
+`/W4` from `[build]` into `[when.msvc.build]`, is not a change, as long as you import where it
+applies.
+
+`cxy-import.json` also records the system and compiler of the last import. Updating with a
+different one is an error, since what the project does only on one of them would look like a
+change; import with a profile like the last one, or use `--any-configuration` to merge anyway.
 
 Keep `cxy-import.json` with `cxy.toml`: commit both, or neither. Without it, every difference
 between your `cxy.toml` and the project counts as a conflict, once.
