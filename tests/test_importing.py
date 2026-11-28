@@ -836,7 +836,9 @@ def test_settings_under_conditions():
             "links": [],
             "COMPILE_OPTIONS": [
                 "-O1",
+                "-g",
                 "$<$<CXX_COMPILER_ID:GNU>:-Wall>",
+                "$<$<CONFIG:Debug>:-g>",
                 "$<$<CXX_COMPILER_ID:MSVC>:/W4",
                 "/WX>",
             ],
@@ -844,14 +846,17 @@ def test_settings_under_conditions():
             "LINK_OPTIONS": [],
         }
     ]
-    target = Target("core", "STATIC_LIBRARY", flags=("-O1", "-Wall"), definitions=("TRACE",))
-    linux = {"os": "Linux", "compiler": "gcc", "build_type": "Debug"}
-    [core] = importing._with_conditions([target], listing, linux)
-    # The File API gave the values that hold here as if they always did.
-    assert (core.flags, core.definitions) == (("-O1",), ())
+    target = Target(
+        "core", "STATIC_LIBRARY", flags=("-O1", "-g", "-Wall", "-g"), definitions=("TRACE",)
+    )
+    [core] = importing._with_conditions([target], listing)
+    # The File API gave the values that hold here as if they always did. One that is also set
+    # without a condition stays.
+    assert (core.flags, core.definitions) == (("-O1", "-g", "-g"), ())
     assert core.conditional == (
         ('build_type = "Debug"', "defines", "TRACE"),
         ("gcc", "flags", "-Wall"),
+        ('build_type = "Debug"', "flags", "-g"),
         ("msvc", "flags", "/W4"),
         ("msvc", "flags", "/WX"),
     )

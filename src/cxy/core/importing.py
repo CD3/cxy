@@ -18,7 +18,7 @@ from typing import Any
 
 import tomlkit
 
-from cxy.core import closure, conditions, genex, imported, merging, pipeline, testing, tools
+from cxy.core import closure, genex, imported, merging, pipeline, testing, tools
 from cxy.core import manifest as manifests
 from cxy.core.errors import CxyError
 from cxy.core.manifest import STANDARDS, Kind, Layout, Manifest, OptionValue
@@ -336,12 +336,7 @@ def import_project(
     _configure(root, directory / "cmake", toolchain, options)
     configuration = host_configuration(graph)
     cmake = read_cmake(
-        directory / "cmake",
-        root,
-        toolchain.read_text(encoding="utf-8"),
-        [directory],
-        # Imports configure a Debug build.
-        {**configuration, "build_type": "Debug"} if configuration else None,
+        directory / "cmake", root, toolchain.read_text(encoding="utf-8"), [directory]
     )
     text = propose(root, recipe, cmake, findings, conan_provides(graph))
     record = imported.Record.of(root, text, [recipe_path.name, *cmake.inputs], configuration)
@@ -697,17 +692,11 @@ def _assign_options(
 
 
 def read_cmake(
-    build: Path,
-    root: Path,
-    toolchain: str,
-    ignored: Sequence[Path] = (),
-    configuration: Mapping[str, str] | None = None,
+    build: Path, root: Path, toolchain: str, ignored: Sequence[Path] = ()
 ) -> CMakeProject:
     """Read a configured build's File API replies.
 
     Files in ``ignored`` directories, such as cxy's own, do not count as the project's.
-    ``configuration`` has the Conan host settings it was configured with, with which the
-    settings that depend on generator expressions are read.
     """
     reply = build / ".cmake" / "api" / "v1" / "reply"
     indexes = sorted(reply.glob("index-*.json"))
@@ -749,8 +738,7 @@ def read_cmake(
     if listing.is_file():
         listed = _json(listing)
         targets = _with_interface_libraries(targets, listed, project_path)
-        if configuration:
-            targets = _with_conditions(targets, listed, configuration)
+        targets = _with_conditions(targets, listed)
 
     mentions = False
     read: list[str] = []
@@ -932,14 +920,13 @@ _CONDITIONAL_PROPERTIES = {
 
 
 def _with_conditions(
-    targets: Sequence[Target],
-    listing: Sequence[Mapping[str, Any]],
-    configuration: Mapping[str, str],
+    targets: Sequence[Target], listing: Sequence[Mapping[str, Any]]
 ) -> list[Target]:
     """Read the settings that compiled targets have only under conditions.
 
     The File API gives only the values that hold for this configuration, as if they always
-    did, and none of the others. The hook's listing has the properties as written.
+    did, and none of the others. The hook's listing has the properties as written. Which held
+    is what the File API gave, as CMake evaluated it.
     """
     entries = {entry["name"]: entry for entry in listing}
     result = []
@@ -956,6 +943,8 @@ def _with_conditions(
         conditional: list[tuple[str, str, str]] = []
         unreadable: list[str] = list(target.unreadable)
         for name, key in _CONDITIONAL_PROPERTIES.items():
+            plain: set[str] = set()
+            found: list[str] = []
             for item in genex.rejoin(entry.get(name, [])):
                 try:
                     read = genex.read(item)
@@ -963,15 +952,19 @@ def _with_conditions(
                     if "$<" in item:
                         unreadable.append(item)
                     continue
-                if read is None or read.condition is None:
+                if read is None:
                     continue
-                for value in read.value.split(";"):
-                    if not value:
-                        continue
+                values = [value for value in read.value.split(";") if value]
+                if read.condition is None:
+                    plain.update(values)
+                    continue
+                for value in values:
                     conditional.append((genex.text(read.condition), key, value))
-                    # The File API gave it as if it always applied.
-                    if conditions.evaluate(read.condition, configuration) and value in own[key]:
-                        own[key].remove(value)
+                    found.append(value)
+            # The File API gave those that hold here as if they always did.
+            for value in found:
+                if value in own[key] and value not in plain:
+                    own[key].remove(value)
         result.append(
             replace(
                 target,
