@@ -211,7 +211,7 @@ def export(project: Project, options: BuildOptions, force: bool = False) -> None
         project.root / "conanfile.py": conan.conanfile(
             project.manifest,
             standalone=True,
-            shared=cmake.shared_default(sources),
+            shared=cmake.shared_default(sources, project.manifest),
         ),
         project.root / "CMakeLists.txt": cmake.cmakelists(
             project.manifest, sources, graph, programs=testing.plan(project, sources)
@@ -553,6 +553,9 @@ def configure(
     built = _for_host(project, options)
     graph = _install(built, options, directory)
     manifest = built.manifest
+    if project.manifest.when:
+        # The sources in [when] tables that apply. Their settings are cached by now.
+        sources = sources.for_host(host_settings(project, options, directory))
     root = Path(os.path.relpath(project.root, _generated(project, options))).as_posix()
     text = cmake.cmakelists(
         _with_defines(manifest, options),

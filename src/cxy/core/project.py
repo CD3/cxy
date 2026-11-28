@@ -1,14 +1,22 @@
 """Locate a project and classify its source files."""
 
 import os
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 
+from cxy.core import conditions
 from cxy.core import manifest as manifests
 from cxy.core.errors import CxyError
-from cxy.core.manifest import HEADER_SUFFIXES, SOURCE_SUFFIXES, Component, Kind, Manifest
+from cxy.core.manifest import (
+    HEADER_SUFFIXES,
+    SOURCE_SUFFIXES,
+    Component,
+    Conditional,
+    Kind,
+    Manifest,
+)
 
 
 @dataclass(frozen=True)
@@ -21,6 +29,8 @@ class ComponentSources:
     main: str | None = None
     has_headers: bool = False
     """Whether a library has public headers."""
+    conditional: tuple[tuple[Conditional, tuple[str, ...]], ...] = ()
+    """What it compiles only when a condition holds, from extra-sources in [when] tables."""
 
     @property
     def exists(self) -> bool:
@@ -76,6 +86,28 @@ class Sources:
         """The sources of every component, apart from main files."""
         return tuple(source for c in self.components for source in c.sources)
 
+    def for_host(self, settings: Mapping[str, str]) -> "Sources":
+        """The sources of a build with these Conan host settings."""
+        return replace(
+            self,
+            components=tuple(
+                replace(
+                    found,
+                    sources=(
+                        *found.sources,
+                        *(
+                            file
+                            for conditional, files in found.conditional
+                            if conditions.evaluate(conditional.condition, settings)
+                            for file in files
+                        ),
+                    ),
+                    conditional=(),
+                )
+                for found in self.components
+            ),
+        )
+
     def described_by(self, manifest: Manifest) -> "Sources":
         """The same files, with the components as a manifest describes them, such as one
         whose [when] conditions are resolved."""
@@ -114,15 +146,22 @@ class Project:
     def sources(self) -> Sources:
         manifest = self.manifest
         components = manifest.components
-        # (directory, component index or None for the tests directory, whether it holds headers)
-        claims: list[tuple[PurePosixPath, int | None, bool]] = [
-            (PurePosixPath(manifest.layout.tests), None, False)
+        # (directory, component index or None for the tests directory, whether it holds
+        # headers, and the [when] table whose condition it depends on, if any)
+        claims: list[tuple[PurePosixPath, int | None, bool, int | None]] = [
+            (PurePosixPath(manifest.layout.tests), None, False, None)
         ]
         for index, component in enumerate(components):
             if component.directory is not None:
-                claims.append((PurePosixPath(component.directory), index, False))
+                claims.append((PurePosixPath(component.directory), index, False, None))
             if component.include is not None:
-                claims.append((PurePosixPath(component.include), index, True))
+                claims.append((PurePosixPath(component.include), index, True, None))
+        indices = {component.where: index for index, component in enumerate(components)}
+        for when, conditional in enumerate(manifest.when):
+            for where, directories in conditional.sources.items():
+                for directory in directories:
+                    claims.append((PurePosixPath(directory), indices[where], False, when))
+        conditional: list[dict[int, list[str]]] = [{} for _ in components]
         found: list[list[str]] = [[] for _ in components]
         mains: list[str | None] = [None for _ in components]
         headers = [False for _ in components]
@@ -132,8 +171,23 @@ class Project:
             # The deepest configured directory containing the file decides its role.
             # A program's main file may also be outside every directory.
             matches = [claim for claim in claims if path.is_relative_to(claim[0])]
-            depth = max((len(d.parts) for d, _, _ in matches), default=0)
-            owners = [(index, public) for d, index, public in matches if len(d.parts) == depth]
+            depth = max((len(d.parts) for d, _, _, _ in matches), default=0)
+            deepest = [claim for claim in matches if len(claim[0].parts) == depth]
+            owners = [(index, public) for _, index, public, _ in deepest]
+            if (
+                path.suffix in SOURCE_SUFFIXES
+                and (when := next((w for _, _, _, w in deepest if w is not None), None)) is not None
+            ):
+                index = next(i for _, i, _, w in deepest if w == when)
+                assert index is not None
+                if any(fnmatchcase(path.name, p) for p in manifest.layout.test_patterns):
+                    raise CxyError(
+                        f"{path.as_posix()} would be a test only where "
+                        f"{manifest.when[when].where} applies, which cxy cannot do yet; "
+                        "move it out of that directory"
+                    )
+                conditional[index].setdefault(when, []).append(path.as_posix())
+                continue
             if path.suffix in HEADER_SUFFIXES:
                 for index, public in owners:
                     if public and index is not None:
@@ -157,7 +211,16 @@ class Project:
                 found[owned[0]].append(name)
         return Sources(
             tuple(
-                ComponentSources(component, tuple(found[i]), mains[i], headers[i])
+                ComponentSources(
+                    component,
+                    tuple(found[i]),
+                    mains[i],
+                    headers[i],
+                    tuple(
+                        (manifest.when[when], tuple(files))
+                        for when, files in sorted(conditional[i].items())
+                    ),
+                )
                 for i, component in enumerate(components)
             ),
             tuple(unit_tests),
@@ -179,7 +242,8 @@ class Project:
 
     def _tops(self) -> set[str]:
         manifest = self.manifest
-        return {manifest.layout.tests, *manifest.include_directories}
+        extra = {d for c in manifest.when for ds in c.sources.values() for d in ds}
+        return {manifest.layout.tests, *manifest.include_directories, *extra}
 
     def _files(self) -> list[PurePosixPath]:
         found = {

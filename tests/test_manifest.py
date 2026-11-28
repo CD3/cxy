@@ -195,7 +195,6 @@ def test_conditional_settings_of_the_layout():
         ("[when.windows]\nflags = []\n", "unknown key 'flags' in \\[when.windows\\]"),
         ("[when.windos.build]\n", "did you mean 'windows'"),
         ("[when.windows.build]\nshared = true\n", "unknown key 'shared'"),
-        ("[when.windows.lib]\nshared = true\n", "unknown key 'shared'"),
         ('[when.windows.build]\ndefines = ["-DX"]\n', "not NAME or NAME=value"),
         ('[when.windows.lib.core]\ndefines = ["X"]\n', "there is no \\[lib.core\\]"),
         (
@@ -291,5 +290,61 @@ def test_conditional_dependencies():
     ],
 )
 def test_conditional_dependency_errors(extra, message):
+    with pytest.raises(CxyError, match=message):
+        parse(PACKAGE + extra)
+
+
+def test_conditional_kind_and_sources():
+    manifest = parse(
+        PACKAGE
+        + '[lib.core]\nsources = "core"\n[lib.io]\nsources = "io"\nshared = true\n'
+        + '[when.windows.lib.core]\nshared = true\nextra-sources = ["core/win32"]\n'
+        + "[when.msvc.lib.io]\nshared = false\n"
+    )
+    assert manifest.when[0].shared == {"lib.core": True}
+    assert manifest.when[0].sources == {"lib.core": ("core/win32",)}
+    core, io = manifest.resolve({"os": "Windows", "compiler": "msvc"}).libraries
+    assert core.shared and not io.shared
+    core, io = manifest.resolve({"os": "Linux", "compiler": "gcc"}).libraries
+    assert not core.shared and io.shared
+    layout = parse(PACKAGE + "[lib]\nshared = true\n[when.windows.lib]\nshared = false\n")
+    assert not layout.resolve({"os": "Windows"}).library.shared
+    assert layout.resolve({"os": "Linux"}).library.shared
+
+
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [
+        (
+            "[when.'build_type = \"Debug\"'.lib]\nshared = true\n",
+            "shared cannot depend on the build type",
+        ),
+        (
+            "[when.windows.lib]\nshared = true\n[when.msvc.lib]\nshared = false\n",
+            "when.msvc.lib.app.shared and when.windows.lib.app.shared differ",
+        ),
+        ("[when.windows.bin]\nshared = true\n", "unknown key 'shared' in \\[when.windows.bin\\]"),
+        ('[when.windows.build]\nextra-sources = ["x"]\n', "unknown key 'extra-sources'"),
+        (
+            '[when.windows.lib]\nextra-sources = ["lib"]\n',
+            "lib is the sources directory of lib.app",
+        ),
+        ('[when.windows.lib]\nextra-sources = ["../x"]\n', "relative path inside the project"),
+        (
+            '[when.windows.lib]\nextra-sources = ["w"]\n'
+            '[when.windows.bin]\nextra-sources = ["w"]\n',
+            "w is also in when.windows.lib.app.extra-sources",
+        ),
+        (
+            '[when.windows.lib]\nextra-sources = ["w"]\n[when.msvc.lib]\nextra-sources = ["w"]\n',
+            "w is also in when.windows.lib.app.extra-sources",
+        ),
+        (
+            '[when.windows.lib]\nextra-sources = ["w"]\n[when.linux.lib]\nextra-sources = ["w"]\n',
+            "combine them with any",
+        ),
+    ],
+)
+def test_conditional_kind_and_source_errors(extra, message):
     with pytest.raises(CxyError, match=message):
         parse(PACKAGE + extra)

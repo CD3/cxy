@@ -1,7 +1,7 @@
 # Design: conditional settings
 
-Status: phases 1 and 2 are implemented, with the decisions at the end. Phases 3 and 4 are
-proposed. Phase 1 differs from the proposal in these ways:
+Status: phases 1 to 3 are implemented, with the decisions at the end. Phase 4 is proposed.
+Phase 1 differs from the proposal in these ways:
 
 - Conditions can test only `os`, `compiler` and `build_type`, the settings that the exported
   CMake can test too. `arch` and the others need more thought, and the `msvc-like` condition and
@@ -26,6 +26,22 @@ Phase 2 differs in these ways:
 - A conditional test framework is an error, since every platform runs the tests.
 - `conan lock create` with a Windows MSVC profile works on Linux, and Conan ignores
   `default_options` for packages that aren't in the graph: both were checked.
+
+Phase 3 differs in these ways:
+
+- `shared` in a `[when]` table cannot depend on the build type, since CMake chooses the kind of
+  library when configuring. An exported library whose kind depends on a condition gets it from
+  a variable that `if()` blocks set, as libraries of different kinds already get theirs, so
+  there is no `BUILD_SHARED_LIBS` or Conan `shared` option for it.
+- `extra-sources` is resolved when the sources are found, not by `Manifest.resolve`. A
+  directory whose condition doesn't hold must still be kept from the component whose directory
+  contains it, which the resolved manifest can't say. So each component's sources carry those
+  that depend on a condition, and a managed build keeps those that apply.
+- A component needs sources that every platform compiles, since CMake can't make a library or
+  object library from nothing. Tests in a conditional directory are an error for now, and so is
+  one directory in two `[when]` tables: `any(...)` says the same.
+- Files in conditional directories are formatted everywhere, but clang-tidy checks them only on
+  platforms that compile them, since it reads the build's compile commands.
 
 ## Problem
 

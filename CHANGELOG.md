@@ -13,6 +13,9 @@
 - `[when.'<condition>'.dependencies]` and `dev-dependencies`, for packages that only some
   platforms need, and `cxy add --when <condition>`. The exported conanfile and CMakeLists.txt
   ask for them only on those platforms.
+- `shared` and `extra-sources` in `[when]` library and program tables, for libraries that are
+  shared on some platforms only, and for directories of sources that only some platforms
+  compile, such as `lib/win32`.
 - `cxy lock --profile A --profile B` locks for several platforms at once. `cxy.lock` records the
   CMake names of conditional dependencies, which `cxy export` needs where they aren't installed.
 - `cxy import --update` merges the project's changes since the last import into `cxy.toml`,

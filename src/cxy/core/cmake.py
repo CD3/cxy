@@ -10,7 +10,7 @@ from cxy.core.conan import CMakeInfo
 from cxy.core.conditions import Condition
 from cxy.core.errors import CxyError
 from cxy.core.manifest import Component, Conditional, Dependency, Kind, Manifest, Settings
-from cxy.core.project import Sources
+from cxy.core.project import ComponentSources, Sources
 from cxy.core.testing import TestProgram
 
 MINIMUM_VERSION = "3.24"
@@ -60,8 +60,16 @@ def cmakelists(
                     "" if Path(component.main or "").suffix else ".cpp"
                 )
             raise CxyError(f"{component.where}: {missing}")
+        if found.conditional and not found.sources:
+            when = found.conditional[0][0]
+            raise CxyError(
+                f"{when.where}.{component.where}.extra-sources: {component.where} needs "
+                "sources of its own, which every platform compiles"
+            )
+    # Managed builds have only the sources for their platform.
+    assert root is None or not any(found.conditional for found in sources.components)
     # Whether those who build the exported project choose the kind of library.
-    shared = shared_default(sources) if root is None else None
+    shared = shared_default(sources, manifest) if root is None else None
 
     standard = f"cxx_std_{manifest.std}"
 
@@ -109,7 +117,15 @@ def cmakelists(
     # Static libraries that go into a shared one must be position-independent code.
     by_name = {found.component.name: found.component for found in libraries}
     inside_shared: set[str] = set()
-    pending = [name for c in by_name.values() if c.shared for name in c.uses]
+    kinds = {
+        c.where: [(w.condition, w.shared[c.where]) for w in manifest.when if c.where in w.shared]
+        for c in by_name.values()
+    }
+
+    def may_be_shared(component: Component) -> bool:
+        return component.shared or any(value for _, value in kinds[component.where])
+
+    pending = [name for c in by_name.values() if may_be_shared(c) for name in c.uses]
     while pending:
         name = pending.pop()
         if name in by_name and name not in inside_shared:
@@ -133,11 +149,24 @@ def cmakelists(
         if found.sources:
             if shared is not None:
                 out += _call("add_library", [lib], map(path, found.sources))
+            elif kinds[component.where]:
+                # Chosen when configuring, before adding the library.
+                variable = f"{lib}_kind"
+                out += [f"set({variable} {'SHARED' if component.shared else 'STATIC'})"]
+                for condition, value in kinds[component.where]:
+                    out += _when(
+                        condition,
+                        lambda _, v=value, name=variable: [
+                            f"set({name} {'SHARED' if v else 'STATIC'})"
+                        ],
+                    )
+                out += _call("add_library", [lib, f"${{{variable}}}"], map(path, found.sources))
             else:
                 kind = "SHARED" if component.shared else "STATIC"
                 out += _call("add_library", [lib, kind], map(path, found.sources))
+            out += _conditional_sources(found, lib)
             properties = ["OUTPUT_NAME", component.name]
-            if component.shared or shared is not None:
+            if may_be_shared(component) or shared is not None:
                 # Without exports, Visual C++ makes no import library to link against.
                 properties += ["WINDOWS_EXPORT_ALL_SYMBOLS", "ON"]
             if component.name in inside_shared and not component.shared and shared is None:
@@ -147,8 +176,14 @@ def cmakelists(
             out += _call("target_include_directories", [lib, "PRIVATE", path(component.directory)])
             scope = "PUBLIC"
         else:
-            if component.shared:
-                raise CxyError(f"{key}.shared needs library sources to compile, but there are none")
+            if may_be_shared(component):
+                where = key
+                if not component.shared:
+                    when = next(w for w in manifest.when if w.shared.get(component.where))
+                    where = f"{when.where}.{key}"
+                raise CxyError(
+                    f"{where}.shared needs library sources to compile, but there are none"
+                )
             flagged = [
                 f"{conditional.where}.{key}"
                 for conditional, extra in conditional_settings[lib]
@@ -183,6 +218,7 @@ def cmakelists(
             # An object library lets the tests link the application's code without main().
             app = component.objects
             out += _call("add_library", [app, "OBJECT"], map(path, found.sources))
+            out += _conditional_sources(found, app)
             out += _call("target_include_directories", [app, "PUBLIC", src_dir])
             out += _call("target_compile_features", [app, "PUBLIC", standard])
             # Tests that link the objects see the same definitions, and need the same
@@ -287,14 +323,31 @@ def cmakelists(
     return "\n".join(out).rstrip() + "\n"
 
 
-def shared_default(sources: Sources) -> bool | None:
+def shared_default(sources: Sources, manifest: Manifest | None = None) -> bool | None:
     """Whether the compiled libraries are shared by default, if they are all alike.
 
     Then the exported project lets others choose, with BUILD_SHARED_LIBS or Conan's shared
-    option; otherwise, or without compiled libraries, None.
+    option; otherwise, or without compiled libraries, None. So it is None too when [when]
+    tables in the ``manifest`` make a library shared on some platforms.
     """
-    kinds = {found.component.shared for found in sources.libraries if found.sources}
+    compiled = [found.component for found in sources.libraries if found.sources]
+    if manifest is not None and any(
+        c.where in conditional.shared for c in compiled for conditional in manifest.when
+    ):
+        return None
+    kinds = {component.shared for component in compiled}
     return next(iter(kinds)) if len(kinds) == 1 else None
+
+
+def _conditional_sources(found: ComponentSources, target: str) -> list[str]:
+    """Add the sources that a target compiles only when a condition holds."""
+    out: list[str] = []
+    for conditional, files in found.conditional:
+        out += _when(
+            conditional.condition,
+            lambda c, files=files: _values("target_sources", [target, "PRIVATE"], files, c),
+        )
+    return out
 
 
 def quote(value: str) -> str:

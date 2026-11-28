@@ -462,3 +462,78 @@ def test_conditional_dependencies_in_cmake():
         "    find_package(rapidcheck REQUIRED CONFIG)\n  endif()\n"
     ) in text
     assert "$<$<PLATFORM_ID:Linux>:rapidcheck::rapidcheck>" in text
+
+
+def test_conditional_kind_and_sources():
+    manifest = parse("""
+[package]
+name = "app"
+version = "1.0"
+[lib.core]
+sources = "core"
+[lib.io]
+sources = "io"
+uses = ["core"]
+[bin.tool]
+sources = "tool"
+uses = ["io"]
+[when.unix.lib.io]
+shared = true
+extra-sources = ["io/posix"]
+[when.'build_type = "Debug"'.bin.tool]
+extra-sources = ["tool/debug"]
+""")
+    core, io, tool = manifest.components
+    when_unix, when_debug = manifest.when
+    sources = Sources(
+        (
+            ComponentSources(core, ("core/a.cpp",)),
+            ComponentSources(io, ("io/b.cpp",), conditional=((when_unix, ("io/posix/c.cpp",)),)),
+            ComponentSources(
+                tool,
+                ("tool/t.cpp",),
+                "tool/main.cpp",
+                conditional=((when_debug, ("tool/debug/d.cpp",)),),
+            ),
+        )
+    )
+    text = cmake.cmakelists(manifest, sources, {})
+    assert "BUILD_SHARED_LIBS" not in text
+    assert cmake.shared_default(sources, manifest) is None
+    assert (
+        "set(io_lib_kind STATIC)\n"
+        "if(NOT WIN32)\n  set(io_lib_kind SHARED)\nendif()\n"
+        'add_library(io_lib ${io_lib_kind}\n  "io/b.cpp"\n)\n'
+        'if(NOT WIN32)\n  target_sources(io_lib PRIVATE\n    "io/posix/c.cpp"\n  )\nendif()\n'
+        "set_target_properties(io_lib PROPERTIES OUTPUT_NAME io WINDOWS_EXPORT_ALL_SYMBOLS ON)\n"
+    ) in text
+    # What a library that may be shared links must be position-independent.
+    assert "OUTPUT_NAME core POSITION_INDEPENDENT_CODE ON" in text
+    assert 'target_sources(tool_app PRIVATE\n  "$<$<CONFIG:Debug>:tool/debug/d.cpp>"\n)' in text
+
+    resolved = manifest.resolve({"os": "Linux", "build_type": "Release"})
+    managed = cmake.cmakelists(resolved, sources.for_host({"os": "Linux"}), {}, root="..")
+    assert (
+        'add_library(io_lib SHARED\n  "${ROOT_DIR}/io/b.cpp"\n  "${ROOT_DIR}/io/posix/c.cpp"\n)'
+        in managed
+    )
+
+
+def test_conditional_sources_need_others():
+    manifest = parse(
+        '[package]\nname = "app"\nversion = "1.0"\n[when.windows.lib]\nextra-sources = ["w"]\n'
+    )
+    library, program = manifest.components
+    sources = Sources(
+        (
+            ComponentSources(
+                library, (), has_headers=True, conditional=((manifest.when[0], ("w/a.cpp",)),)
+            ),
+            ComponentSources(program, (), "src/main.cpp"),
+        )
+    )
+    with pytest.raises(CxyError, match=r"lib\.app needs sources of its own"):
+        cmake.cmakelists(manifest, sources, {})
+    shared = parse('[package]\nname = "app"\nversion = "1.0"\n[when.windows.lib]\nshared = true\n')
+    with pytest.raises(CxyError, match=r"when\.windows\.lib\.shared needs library sources"):
+        cmake.cmakelists(shared, Sources.default(shared, has_headers=True), {})

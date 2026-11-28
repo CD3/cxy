@@ -392,6 +392,68 @@ def test_conditional_dependencies(tmp_path):
 
 
 @pytest.mark.e2e
+def test_conditional_kind_and_sources(tmp_path):
+    cxy("new", "demo", cwd=tmp_path)
+    project = tmp_path / "demo"
+    with (project / "cxy.toml").open("a", encoding="utf-8") as file:
+        file.write(
+            '\n[when.unix.lib]\nshared = true\nextra-sources = ["lib/posix"]\n'
+            '\n[when.windows.lib]\nextra-sources = ["lib/win32"]\n'
+        )
+    header = project / "include" / "demo" / "greeting.hpp"
+    header.write_text(
+        header.read_text().replace(
+            "std::string greet(std::string_view name);",
+            "std::string greet(std::string_view name);\nstd::string platform();",
+        )
+    )
+    for name in ("posix", "win32"):
+        path = project / "lib" / name / "platform.cpp"
+        path.parent.mkdir()
+        path.write_text(
+            f'#include "demo/greeting.hpp"\nstd::string demo::platform() {{ return "{name}"; }}\n'
+        )
+    (project / "src" / "main.cpp").write_text(
+        '#include <iostream>\n#include "demo/greeting.hpp"\n'
+        "int main() { std::cout << demo::platform() << '\\n'; }\n"
+    )
+    windows = sys.platform == "win32"
+    expected = "win32" if windows else "posix"
+    shared = {"libdemo.so", "libdemo.dylib", "demo.dll"}
+
+    def built(directory):
+        return {path.name for path in directory.rglob("*demo*")} & shared
+
+    run = cxy("run", cwd=project)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert run.stdout.splitlines()[-1] == expected
+    assert bool(built(project / "build" / "cxy")) != windows
+    test = cxy("test", cwd=project)
+    assert test.returncode == 0, test.stdout + test.stderr
+
+    assert cxy("export", cwd=project).returncode == 0
+    (project / "cxy.toml").rename(tmp_path / "cxy.toml")
+    generator = "tools.cmake.cmaketoolchain:generator=Ninja"
+    settings = ("--build=missing", "-s", "compiler.cppstd=20", "-c", generator)
+    for command in (
+        ("conan", "install", ".", *settings),
+        ("cmake", "--preset", "conan-release"),
+        ("cmake", "--build", "--preset", "conan-release"),
+    ):
+        done = subprocess.run(command, cwd=project, capture_output=True, text=True)
+        assert done.returncode == 0, done.stdout + done.stderr
+    release = project / "build" / "Release"
+    program = next(
+        path
+        for path in release.rglob("demo*")
+        if path.is_file() and path.name in ("demo", "demo.exe")
+    )
+    output = subprocess.run([program], capture_output=True, text=True, check=True).stdout
+    assert output.strip() == expected
+    assert bool(built(release)) != windows
+
+
+@pytest.mark.e2e
 def test_export_builds_without_cxy(tmp_path):
     cxy("new", "demo", cwd=tmp_path)
     project = tmp_path / "demo"

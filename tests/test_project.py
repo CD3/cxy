@@ -103,3 +103,43 @@ def test_a_main_file_in_a_library_directory(make):
     layout = '[layout]\nlib = "src"\n[bin.tool]\nmain = "src/tool.cpp"\n'
     library, tool = make("src/a.cpp", "src/tool.cpp", layout=layout).sources().components
     assert library.sources == ("src/a.cpp",) and tool.main == "src/tool.cpp"
+
+
+def test_conditional_sources(make):
+    layout = (
+        '[when.windows.lib]\nextra-sources = ["lib/win32"]\n'
+        '[when.unix.lib]\nextra-sources = ["platform/posix"]\n'
+    )
+    project = make(
+        "lib/a.cpp",
+        "lib/win32/w.cpp",
+        "lib/win32/w.hpp",
+        "platform/posix/p.cpp",
+        "src/main.cpp",
+        layout=layout,
+    )
+    sources = project.sources()
+    library, _ = sources.components
+    # A directory in a [when] table is compiled only then, even inside another component's.
+    assert library.sources == ("lib/a.cpp",)
+    assert [(c.text, files) for c, files in library.conditional] == [
+        ("windows", ("lib/win32/w.cpp",)),
+        ("unix", ("platform/posix/p.cpp",)),
+    ]
+    assert project.root / "platform/posix/p.cpp" in project.files()
+    windows, _ = sources.for_host({"os": "Windows"}).components
+    assert windows.sources == ("lib/a.cpp", "lib/win32/w.cpp") and windows.conditional == ()
+    linux, _ = sources.for_host({"os": "Linux"}).components
+    assert linux.sources == ("lib/a.cpp", "platform/posix/p.cpp")
+
+
+def test_tests_cannot_be_conditional(make):
+    project = make(
+        "lib/a.cpp",
+        "lib/win32/w_test.cpp",
+        layout='[when.windows.lib]\nextra-sources = ["lib/win32"]\n',
+    )
+    with pytest.raises(
+        CxyError, match=r"lib/win32/w_test\.cpp would be a test only where when\.windows"
+    ):
+        project.sources()

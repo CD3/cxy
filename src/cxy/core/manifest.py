@@ -99,6 +99,10 @@ class Conditional:
     """For [bin.NAME] programs, by name."""
     dependencies: tuple[Dependency, ...] = ()
     dev_dependencies: tuple[Dependency, ...] = ()
+    shared: Mapping[str, bool] = field(default_factory=dict)
+    """Whether libraries are shared, by where they are in cxy.toml, such as lib.core."""
+    sources: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    """Directories with more sources of components, by where they are in cxy.toml."""
 
     @property
     def where(self) -> str:
@@ -201,10 +205,17 @@ class Manifest:
             manifest = replace(
                 manifest,
                 build=_added(manifest.build, conditional.build),
-                library=_added(manifest.library, conditional.library),
                 program=_added(manifest.program, conditional.program),
+                library=replace(
+                    _added(manifest.library, conditional.library),
+                    shared=conditional.shared.get(f"lib.{self.name}", manifest.library.shared),
+                ),
                 libraries=tuple(
-                    replace(c, settings=_added(c.settings, conditional.libraries.get(c.name)))
+                    replace(
+                        c,
+                        settings=_added(c.settings, conditional.libraries.get(c.name)),
+                        shared=conditional.shared.get(c.where, c.shared),
+                    )
                     for c in manifest.libraries
                 ),
                 programs=tuple(
@@ -347,10 +358,11 @@ def parse(text: str) -> Manifest:
         program=program,
         libraries=libraries,
         programs=programs,
-        when=_conditionals(_table(data, "when"), libraries, programs),
+        when=_conditionals(_table(data, "when"), name, layout, libraries, programs),
     )
     _check_components(manifest.components)
     _check_conditional_dependencies(manifest)
+    _check_conditional_components(manifest)
     return manifest
 
 
@@ -466,7 +478,11 @@ def _added(settings: Any, extra: Settings | None) -> Any:
 
 
 def _conditionals(
-    table: Mapping[str, Any], libraries: Sequence[Component], programs: Sequence[Component]
+    table: Mapping[str, Any],
+    package: str,
+    layout: Layout,
+    libraries: Sequence[Component],
+    programs: Sequence[Component],
 ) -> tuple[Conditional, ...]:
     result = []
     for text, value in table.items():
@@ -478,11 +494,27 @@ def _conditionals(
         if not isinstance(value, dict):
             raise CxyError(f"{where} must be a table")
         _known(value, {"build", "lib", "bin", "dependencies", "dev-dependencies"}, f"[{where}]")
+        shared: dict[str, bool] = {}
+        sources: dict[str, tuple[str, ...]] = {}
         library, named_libraries = _conditional_components(
-            _table(value, "lib", where), f"{where}.lib", libraries, "lib"
+            _table(value, "lib", where),
+            f"{where}.lib",
+            libraries,
+            "lib",
+            package,
+            layout,
+            shared,
+            sources,
         )
         program, named_programs = _conditional_components(
-            _table(value, "bin", where), f"{where}.bin", programs, "bin"
+            _table(value, "bin", where),
+            f"{where}.bin",
+            programs,
+            "bin",
+            package,
+            layout,
+            shared,
+            sources,
         )
         result.append(
             Conditional(
@@ -497,9 +529,49 @@ def _conditionals(
                 programs=named_programs,
                 dependencies=_dependencies(value, "dependencies", where),
                 dev_dependencies=_dependencies(value, "dev-dependencies", where),
+                shared=shared,
+                sources=sources,
             )
         )
     return tuple(result)
+
+
+def _check_conditional_components(manifest: Manifest) -> None:
+    """Check what [when] tables say about the kind and sources of components."""
+    components = manifest.components
+    directories = {c.directory: c.where for c in components if c.directory is not None}
+    claimed: dict[str, tuple[str, Conditional]] = {}
+    for index, conditional in enumerate(manifest.when):
+        for component, value in conditional.shared.items():
+            where = f"{conditional.where}.{component}.shared"
+            if conditions.needs_generator_expression(conditional.condition):
+                raise CxyError(
+                    f"{where}: whether a library is shared cannot depend on the build type, "
+                    "since CMake chooses it before the build type"
+                )
+            for other in manifest.when[:index]:
+                if other.shared.get(component, value) != value and conditions.can_both_hold(
+                    other.condition, conditional.condition
+                ):
+                    raise CxyError(
+                        f"{where} and {other.where}.{component}.shared differ, and both can "
+                        "apply at once"
+                    )
+        for component, extra in conditional.sources.items():
+            where = f"{conditional.where}.{component}.extra-sources"
+            for directory in extra:
+                if directory in directories:
+                    raise CxyError(
+                        f"{where}: {directory} is the sources directory of "
+                        f"{directories[directory]}, whatever the platform"
+                    )
+                if directory in claimed:
+                    owner, other = claimed[directory]
+                    raise CxyError(
+                        f"{where}: {directory} is also in {other.where}.{owner}.extra-sources; "
+                        "to compile it under either condition, combine them with any(...)"
+                    )
+                claimed[directory] = (component, conditional)
 
 
 def _check_conditional_dependencies(manifest: Manifest) -> None:
@@ -546,10 +618,31 @@ def _check_conditional_dependencies(manifest: Manifest) -> None:
 
 
 def _conditional_components(
-    table: Mapping[str, Any], where: str, components: Sequence[Component], section: str
+    table: Mapping[str, Any],
+    where: str,
+    components: Sequence[Component],
+    section: str,
+    package: str,
+    layout: Layout,
+    shared: dict[str, bool],
+    sources: dict[str, tuple[str, ...]],
 ) -> tuple[Settings, dict[str, Settings]]:
-    """Read the [when.X.lib] or [when.X.bin] table of a [when] table."""
+    """Read the [when.X.lib] or [when.X.bin] table of a [when] table, adding to ``shared``
+    and ``sources`` what it says about components."""
     keys = LIBRARY_KEYS if section == "lib" else PROGRAM_KEYS
+    extra = {"shared", "extra-sources"} if section == "lib" else {"extra-sources"}
+
+    def read(value: Mapping[str, Any], at: str, component: str) -> Settings:
+        settings = _settings(value, at, keys | extra, known=True)
+        if "shared" in value:
+            shared[component] = _boolean(value["shared"], f"{at}.shared")
+        if "extra-sources" in value:
+            directories = _strings(value["extra-sources"], f"{at}.extra-sources")
+            sources[component] = tuple(
+                _directory(d, f"{at}.extra-sources", layout) for d in directories
+            )
+        return settings
+
     named = {key: value for key, value in table.items() if isinstance(value, dict)}
     if not named:
         if table and components:
@@ -557,7 +650,7 @@ def _conditional_components(
                 f"[{where}] is for the {section} that [layout] describes, but there are "
                 f"[{section}.NAME] tables; use [{where}.NAME]"
             )
-        return _settings(table, where, keys, known=True), {}
+        return read(table, where, f"{section}.{package}"), {}
     if len(named) != len(table):
         raise CxyError(
             f"[{where}] holds either settings or named components such as "
@@ -568,7 +661,7 @@ def _conditional_components(
     for name, value in named.items():
         if name not in names:
             raise CxyError(f"[{where}.{name}]: there is no [{section}.{name}]")
-        result[name] = _settings(value, f"{where}.{name}", keys, known=True)
+        result[name] = read(value, f"{where}.{name}", f"{section}.{name}")
     return Settings(), result
 
 

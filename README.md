@@ -158,6 +158,11 @@ defines = ["CORE_USE_WINAPI"]
 
 [when.windows.lib]
 system-libs = ["ws2_32"]
+extra-sources = ["lib/win32"]          # compiled only on Windows
+
+[when.unix.lib]
+shared = true                          # a shared library, except on Windows
+extra-sources = ["lib/posix"]
 
 [when.windows.dependencies]            # also dev-dependencies
 wil = "1.0.240803.1"
@@ -170,12 +175,19 @@ wil = "1.0.240803.1"
 - Each table may have `build`, `lib` and `bin` tables, or `lib.NAME` and `bin.NAME` for named
   libraries and programs, with `defines`, `flags`, `link-flags` and `system-libs`. These are
   added to the others.
+- Library tables may set `shared`, which replaces the library's own setting. It cannot depend on
+  the build type, and two tables that can apply at once must agree.
+- Library and program tables may have `extra-sources`, directories with more of their sources,
+  compiled only then. A directory may be inside the component's own; its files are compiled only
+  under that condition. The component needs sources of its own too, and tests cannot be in such a
+  directory yet.
 - It may also have `dependencies` and `dev-dependencies`, which are needed only then. A
   dependency is either always needed or needed under one condition, and cannot depend on the
   build type. `cxy add --when windows wil` adds one.
 - cxy tests the conditions against the settings of the Conan profile it builds with. `cxy export`
   writes them as CMake conditions, such as `if(WIN32)` or `$<CONFIG:Debug>`, so the exported
-  project chooses the same way.
+  project chooses the same way. An exported library that is shared on some platforms gets its
+  kind from those conditions, rather than from `BUILD_SHARED_LIBS` or Conan's `shared` option.
 - Compiler conditions suit flags, which differ between compilers; system conditions suit
   definitions.
 
