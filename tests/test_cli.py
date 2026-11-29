@@ -487,6 +487,10 @@ def test_export_builds_without_cxy(tmp_path):
         return {path.name for path in (project / "build" / build_type).rglob("*demo*")}
 
     assert built("Debug") & shared and not built("Release") & shared
+    # CMake installs the exported project too, as cxy install does.
+    tool("cmake", "--install", "build/Debug", "--prefix", str(tmp_path / "prefix"))
+    installed = {path.name for path in (tmp_path / "prefix").rglob("*") if path.is_file()}
+    assert {"demo", "demo.exe"} & installed and shared & installed
 
     (tmp_path / "cxy.toml").rename(project / "cxy.toml")
     (project / "CMakeLists.txt").write_text("# edited\n")
@@ -960,6 +964,11 @@ def test_editors_find_the_compile_commands(tmp_path):
     programs = project / "build" / "cxy" / "debug" / "bin"
     assert not programs.exists() or not any(programs.iterdir())
 
+    if sys.platform == "win32":
+        # Visual C++'s library refuses a clangd older than the Clang it expects, as CI's is.
+        (project / ".clangd").write_text(
+            "CompileFlags:\n  Add: [-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH]\n"
+        )
     # clangd finds it by itself, for sources, headers and tests.
     for name in ("lib/greeting.cpp", "include/demo/greeting.hpp", "tests/greeting_test.cpp"):
         check = subprocess.run(
@@ -978,3 +987,29 @@ def test_editors_find_the_compile_commands(tmp_path):
     database.unlink()
     assert cxy("configure", cwd=project).returncode == 0
     assert json.loads(database.read_text())
+
+
+@pytest.mark.e2e
+def test_install(tmp_path):
+    cxy("new", "demo", cwd=tmp_path)
+    project = tmp_path / "demo"
+    prefix = tmp_path / "prefix"
+    result = cxy("install", "--prefix", str(prefix), cwd=project)
+    assert result.returncode == 0, result.stdout + result.stderr
+    program = prefix / "bin" / ("demo.exe" if sys.platform == "win32" else "demo")
+    # The library is static, so only the program is installed, built with optimizations.
+    assert [path for path in prefix.rglob("*") if path.is_file()] == [program]
+    assert (project / "build" / "cxy" / "release").is_dir()
+    assert not (project / "build" / "cxy" / "debug").exists()
+
+    with (project / "cxy.toml").open("a", encoding="utf-8") as file:
+        file.write("\n[lib]\nshared = true\n")
+    result = cxy("install", "--prefix", str(prefix), cwd=project)
+    assert result.returncode == 0, result.stdout + result.stderr
+    names = {path.name for path in prefix.rglob("*") if path.is_file()}
+    assert names & {"libdemo.so", "libdemo.dylib", "demo.dll"}
+    # It finds the shared library where it was installed, after the build is gone.
+    assert cxy("clean", cwd=project).returncode == 0
+    run = subprocess.run([program], capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    assert run.stdout.strip() == "Hello, world!"

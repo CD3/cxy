@@ -46,6 +46,65 @@ def build(project: Project, options: BuildOptions) -> None:
     _build(project, options, ["all"])
 
 
+def default_prefix() -> Path:
+    """Where programs are installed by default, as uv and pipx install theirs: ~/.local."""
+    return Path.home() / ".local"
+
+
+def install(project: Project, options: BuildOptions, prefix: Path) -> None:
+    """Build the programs and install them, with the shared libraries they need, to a prefix."""
+    programs = [found.component.target for found in project.sources().programs]
+    if not programs:
+        raise CxyError("nothing to install: the project has no programs")
+    directory = _build(project, options, programs)
+    tools.status("Installing", f"{', '.join(programs)} to {prefix}")
+    output = tools.run(
+        "cmake",
+        *("--install", str(directory), "--prefix", str(prefix)),
+        *("--component", cmake.INSTALL_COMPONENT),
+        cwd=project.root,
+        capture=not options.verbose,
+    )
+    for line in output.splitlines():
+        for prefix_text, verb in (
+            ("-- Installing: ", "Installed"),
+            ("-- Up-to-date: ", "Unchanged"),
+        ):
+            if line.startswith(prefix_text):
+                tools.status(verb, line.removeprefix(prefix_text))
+    _warn_about_shared_packages(directory)
+    bin_dir = (prefix / "bin").resolve()
+    on_path = any(
+        Path(entry).resolve() == bin_dir
+        for entry in os.environ.get("PATH", "").split(os.pathsep)
+        if entry
+    )
+    if not on_path:
+        tools.status("Note", f"{bin_dir} is not on PATH, so run the programs from there")
+
+
+def _warn_about_shared_packages(directory: Path) -> None:
+    """The shared libraries of Conan packages are not installed with the programs."""
+    try:
+        nodes = json.loads((directory / "conan" / "graph.json").read_text(encoding="utf-8"))
+        nodes = nodes["graph"]["nodes"].values()
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return
+    shared = sorted(
+        node["name"]
+        for node in nodes
+        if node.get("context") == "host"
+        and node.get("package_type") == "shared-library"
+        and not node.get("test")
+    )
+    if shared:
+        tools.status(
+            "Warning",
+            f"the programs need shared libraries from {', '.join(shared)}, which were not "
+            "installed; build those packages static, the default, with shared = false",
+        )
+
+
 def run(
     project: Project, options: BuildOptions, arguments: Sequence[str], name: str | None = None
 ) -> int:

@@ -4,6 +4,9 @@
 
 ### Added
 
+- `cxy install` builds the programs with optimizations and installs them to `~/.local`, or
+  `--prefix`, with the shared libraries they use. The generated and exported `CMakeLists.txt`
+  have `install()` rules, so CMake does the work, and `cmake --install` works without cxy.
 - Editors with clangd work without setup: builds copy the compile database to
   `build/compile_commands.json`, where clangd looks, and `cxy configure` writes it without
   compiling.

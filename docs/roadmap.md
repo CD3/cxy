@@ -13,21 +13,43 @@ project's CMake or Conan files have changed. Designed in `import-update.md`.
 Done for clangd: builds copy the compile database to `build/compile_commands.json`, which clangd
 finds by itself, and `cxy configure` writes it without compiling. What is left:
 
-- CI runs the clangd test only where clangd is installed. Installing a pinned clangd in CI, for
-  example the `clangd` Python package, would cover Windows, where it hasn't been tried with
-  Visual C++'s compile commands.
+- CI runs the clangd test only where clangd is installed, which is Windows. Installing a pinned
+  clangd in CI, for example the `clangd` Python package, would cover Linux and macOS too.
 - Projects with another `layout.build` need a `.clangd` file; cxy could offer to write one.
 - Microsoft's C/C++ extension for VS Code needs a setting, which cxy could write to
   `.vscode/settings.json` on request.
 
+## Setting up Visual C++ on Windows
+
+cxy uses whichever `cl.exe` is first on `PATH`, so on Windows it must run in a shell that has
+Visual C++ set up, and for the right architecture. From VS 2022's Developer Command Prompt or
+Developer PowerShell, which start the 32-bit compiler, a new project fails to link: Conan builds
+the dependencies for the profile's `arch=x86_64`, and Ninja compiles the project for x86
+("library machine type 'x64' conflicts with target machine type 'x86'"). The x64 Native Tools
+Command Prompt works, after `cxy clean`, since CMake caches the compiler it found. CI never sees
+this, because it calls `vcvars64.bat` first.
+
+- When the profile's compiler is `msvc`, run CMake's configure and build in the environment of
+  the `conanvcvars.bat` that Conan writes beside the toolchain, which finds Visual Studio with
+  `vswhere` and sets up the compiler for the profile's architecture. cxy would then work from a
+  plain `cmd` or PowerShell window, and the architecture would always match the dependencies.
+  Check first that Conan writes it for an MSVC profile with the Ninja generator.
+- Also check, after configuring, that the compiler CMake chose matches the profile's `arch`, and
+  stop with an error that names both and says to run `cxy clean`, rather than failing to link.
+- Add a Windows end-to-end job that doesn't call `vcvars64.bat`.
+- Until then, the README should say to use the x64 Native Tools Command Prompt.
+
 ## Install command
 
-`cxy install`: build in Release and install the programs, and perhaps the libraries and headers,
-to a prefix.
+Done: `cxy install` builds in Release and runs `cmake --install` for the `runtime` component,
+the programs and the project's shared libraries, to `~/.local` or `--prefix`. What is left:
 
-- Questions: the default prefix (`~/.local`, like `cargo install` uses `~/.cargo`), whether to
-  install from a path or a Git URL as well as the current project, and whether libraries need
-  CMake package files so that other projects can find them.
+- Installing from a path or a Git URL, as `cargo install --git` does.
+- Shared libraries from Conan packages, which are not installed; Conan's `runtime_deploy`
+  deployer, or CMake's `install(RUNTIME_DEPENDENCY_SET)`, could copy them.
+- Uninstalling, from CMake's `install_manifest.txt`.
+- Headers, static libraries and CMake package files, in the `development` component, which
+  `cxy package` would need anyway.
 
 ## Package command
 

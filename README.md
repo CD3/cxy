@@ -31,7 +31,7 @@ cxy test -- "[some-tag]"   # arguments after -- go to the program
 cxy build -D TRACE=1       # a definition for this build only, as if added to [build]
 ```
 
-Commands: `new`, `init`, `import`, `build`, `run`, `test`, `add`, `remove`, `fmt`, `lint`, `lock`, `export`, `clean`.
+Commands: `new`, `init`, `import`, `configure`, `build`, `run`, `test`, `install`, `add`, `remove`, `fmt`, `lint`, `lock`, `export`, `clean`.
 
 
 ## Why?
@@ -408,6 +408,24 @@ is none the C++ files are not checked, and the command fails.
 Project configuration can run code: cmake-lint reads `.cmake-format.py`, and gersemi can load
 extensions. Be careful when checking a project that you do not trust.
 
+## Installing
+
+```sh
+cxy install                   # build with optimizations, and install to ~/.local
+cxy install --prefix /opt/app # or elsewhere
+```
+
+- The programs go in `bin/` under the prefix, as uv and pipx put theirs in `~/.local/bin`. The
+  project's shared libraries that they use go in `lib/`, or beside them on Windows, and the
+  programs find them there.
+- CMake does the installing, with `install()` rules in the generated `CMakeLists.txt`, so an
+  exported project installs the same way: `cmake --install build/Release --prefix ...`. Static
+  and import libraries are in its `development` component, which `cxy install` leaves out.
+- Shared libraries from Conan packages are not installed. Packages are static by default; cxy
+  warns when one is shared.
+- Nothing is recorded for uninstalling yet; CMake lists what it installed in
+  `install_manifest.txt` in the build directory.
+
 ## Editors
 
 Language servers based on clangd, as in Neovim, Helix, Vim with ALE or coc.nvim, VS Code's clangd
@@ -426,8 +444,9 @@ cxy configure   # write it without compiling anything, such as after cloning
   `CompileFlags: { CompilationDatabase: <layout.build> }`.
 - Microsoft's C/C++ extension for VS Code needs `C_Cpp.default.compileCommands` set to
   `${workspaceFolder}/build/compile_commands.json`.
-- On Windows, clangd needs to find Visual C++'s headers; starting the editor from a Developer
-  Command Prompt is the surest way.
+- On Windows, clangd finds Visual C++'s headers by itself, but its library rejects a clangd
+  older than the Clang it expects (`error STL1000`). Use a newer clangd, or add a `.clangd` file
+  with `CompileFlags: { Add: [-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH] }`.
 
 ## Using cxy in an existing project
 

@@ -1,4 +1,5 @@
 from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import Annotated
 
 from cyclopts import Parameter
@@ -53,6 +54,51 @@ def configure(*, options: CommonOptions | None = None) -> None:
     project = Project.find()
     pipeline.configure(project, (options or CommonOptions()).to_core())
     tools.status("Configured", project.manifest.name)
+
+
+def install(
+    *,
+    prefix: Path | None = None,
+    debug: Annotated[bool, Parameter(negative="")] = False,
+    profile: str = "default",
+    jobs: Annotated[int | None, Parameter(name=["--jobs", "-j"])] = None,
+    locked: Annotated[bool, Parameter(negative="")] = False,
+    refresh: Annotated[bool, Parameter(negative="")] = False,
+    verbose: Annotated[bool, Parameter(name=["--verbose", "-v"], negative="")] = False,
+) -> None:
+    """Build the programs with optimizations and install them.
+
+    The programs go in PREFIX/bin, with the project's shared libraries that they use in
+    PREFIX/lib, or beside them on Windows. CMake installs them, so an exported project can be
+    installed the same way, with cmake --install.
+
+    Parameters
+    ----------
+    prefix
+        Where to install; by default ~/.local, so that programs go in ~/.local/bin.
+    debug
+        Install a Debug build instead.
+    profile
+        Conan profile for the host and build contexts.
+    jobs
+        Number of parallel build jobs.
+    locked
+        Fail if cxy.lock is missing or out of date, instead of updating it.
+    refresh
+        Rerun Conan and CMake even if nothing has changed.
+    verbose
+        Show full tool output.
+    """
+    options = pipeline.BuildOptions(
+        release=not debug,
+        profile=profile,
+        jobs=jobs,
+        locked=locked,
+        refresh=refresh,
+        verbose=verbose,
+    )
+    target = (prefix or pipeline.default_prefix()).expanduser().absolute()
+    pipeline.install(Project.find(), options, target)
 
 
 def build(*, options: Options | None = None) -> None:

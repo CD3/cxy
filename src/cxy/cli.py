@@ -32,6 +32,9 @@ app.command(
 app.command("cxy.commands.build:run", name="run", help="Build and run the application.")
 app.command("cxy.commands.build:test", name="test", help="Build and run the tests.")
 app.command(
+    "cxy.commands.build:install", name="install", help="Build the programs and install them."
+)
+app.command(
     "cxy.commands.export:export",
     name="export",
     help="Write Conan and CMake files for building without cxy.",

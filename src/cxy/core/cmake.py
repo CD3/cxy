@@ -92,6 +92,7 @@ def cmakelists(
         f"project({manifest.name} LANGUAGES CXX)",
         "",
         "include(CTest)",
+        "include(GNUInstallDirs)",
     ]
     if root is not None:
         out.append(f"get_filename_component(ROOT_DIR {quote(root)} ABSOLUTE)")
@@ -131,6 +132,15 @@ def cmakelists(
         if name in by_name and name not in inside_shared:
             inside_shared.add(name)
             pending += by_name[name].uses
+    if shared is not None or any(may_be_shared(c) for c in by_name.values()):
+        # Installed programs find the shared libraries installed beside them.
+        out += [
+            "if(APPLE)",
+            '  set(CMAKE_INSTALL_RPATH "@loader_path/../${CMAKE_INSTALL_LIBDIR}")',
+            "elseif(UNIX)",
+            '  set(CMAKE_INSTALL_RPATH "$ORIGIN/../${CMAKE_INSTALL_LIBDIR}")',
+            "endif()",
+        ]
     if shared is not None:
         # Others choose, for example with Conan's shared option.
         out.append(
@@ -244,6 +254,10 @@ def cmakelists(
         out += _all_settings(exe, settings, conditional_settings[exe], scopes)
         out += _link(exe, "PRIVATE", exe_links)
         out.append("")
+    out += _install_rules(
+        [found.component.target for found in libraries if found.sources],
+        [found.component.target for found in executables],
+    )
     app_links = [*objects, *(list(library_targets.values()) or dependency_targets)]
     private_dirs = [
         path(found.component.directory)
@@ -321,6 +335,36 @@ def cmakelists(
             body += _link(target, "PRIVATE", [*test_links(program), *dependency_targets])
         out += ["if(BUILD_TESTING)", *(f"  {line}" if line else "" for line in body), "endif()"]
     return "\n".join(out).rstrip() + "\n"
+
+
+INSTALL_COMPONENT = "runtime"
+"""What ``cmake --install --component runtime`` installs: the programs, and the shared
+libraries they need. Static and import libraries are in the "development" component."""
+
+
+def _install_rules(libraries: Sequence[str], programs: Sequence[str]) -> list[str]:
+    if not libraries and not programs:
+        return []
+    out: list[str] = []
+    if programs:
+        out += _call(
+            "install",
+            ["TARGETS", *programs],
+            [f"RUNTIME DESTINATION ${{CMAKE_INSTALL_BINDIR}} COMPONENT {INSTALL_COMPONENT}"],
+        )
+    if libraries:
+        out += _call(
+            "install",
+            ["TARGETS", *libraries],
+            [
+                # A DLL, on Windows.
+                f"RUNTIME DESTINATION ${{CMAKE_INSTALL_BINDIR}} COMPONENT {INSTALL_COMPONENT}",
+                f"LIBRARY DESTINATION ${{CMAKE_INSTALL_LIBDIR}} COMPONENT {INSTALL_COMPONENT}",
+                "  NAMELINK_COMPONENT development",
+                "ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT development",
+            ],
+        )
+    return [*out, ""]
 
 
 def shared_default(sources: Sources, manifest: Manifest | None = None) -> bool | None:

@@ -537,3 +537,26 @@ def test_conditional_sources_need_others():
     shared = parse('[package]\nname = "app"\nversion = "1.0"\n[when.windows.lib]\nshared = true\n')
     with pytest.raises(CxyError, match=r"when\.windows\.lib\.shared needs library sources"):
         cmake.cmakelists(shared, Sources.default(shared, has_headers=True), {})
+
+
+def test_install_rules():
+    static = parse('[package]\nname = "app"\nversion = "1.0"\n')
+    sources = Sources.default(static, lib=("lib/a.cpp",), main="src/main.cpp")
+    text = cmake.cmakelists(static, sources, {}, root="..")
+    assert "include(GNUInstallDirs)\n" in text
+    assert (
+        "install(TARGETS app\n  RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT runtime\n)\n"
+    ) in text
+    assert "install(TARGETS app_lib\n" in text
+    assert "ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT development\n" in text
+    # Only shared libraries need finding when installed.
+    assert "CMAKE_INSTALL_RPATH" not in text
+    shared = parse('[package]\nname = "app"\nversion = "1.0"\n[lib]\nshared = true\n')
+    managed = cmake.cmakelists(shared, Sources.default(shared, lib=("lib/a.cpp",)), {}, root="..")
+    assert 'set(CMAKE_INSTALL_RPATH "$ORIGIN/../${CMAKE_INSTALL_LIBDIR}")' in managed
+    assert managed.index("CMAKE_INSTALL_RPATH") < managed.index("add_library(app_lib")
+    # Others may choose shared libraries in an exported project.
+    exported = cmake.cmakelists(static, sources, {})
+    assert "BUILD_SHARED_LIBS" in exported and "CMAKE_INSTALL_RPATH" in exported
+    header_only = cmake.cmakelists(static, Sources.default(static, has_headers=True), {})
+    assert "install(" not in header_only
