@@ -22,6 +22,9 @@
 - `shared` and `extra-sources` in `[when]` library and program tables, for libraries that are
   shared on some platforms only, and for directories of sources that only some platforms
   compile, such as `lib/win32`.
+- `cxy import` accepts a project with one program whose `main()` is in a file not named
+  `main.cpp`, such as `src/app.cpp`, and describes it in a `[bin.NAME]` table with `main`,
+  rather than reporting a problem.
 - `cxy import` reads the settings that a project sets with generator expressions on the
   compiler, platform or build type into `[when]` tables, with the branches that don't apply
   where it runs. Before, those that applied looked unconditional, and the others were lost

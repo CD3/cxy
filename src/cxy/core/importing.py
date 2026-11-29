@@ -10,7 +10,7 @@ import json
 import os
 import re
 import shutil
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass, field, replace
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
@@ -1063,12 +1063,23 @@ def propose(
     else:
         library = libraries[0] if libraries else None
         program = programs[0] if programs else None
-        layout = _layout(library, program, tests, targets, default.manifest.layout, findings)
+        # [layout] describes a program only if its main file is main.cpp, or main.cc and so
+        # on. Otherwise a [bin.NAME] table does, beside the library that [layout] describes.
+        named = program is not None and not _main_by_name(program)
+        layout = _layout(
+            library, program, tests, targets, default.manifest.layout, findings, named=named
+        )
         mapped = []
         if library is not None:
             mapped.append(Mapped(library, Kind.LIBRARY, name))
         if program is not None:
-            mapped.append(Mapped(program, Kind.PROGRAM, name, (name,) if library else ()))
+            uses = (name,) if library else ()
+            program_name = _package_name(program.name) if named else name
+            if named:
+                table = _program_table(root, program, findings)
+                if table is not None:
+                    tables["bin"] = {program_name: table}
+            mapped.append(Mapped(program, Kind.PROGRAM, program_name, uses))
     std = _standard(cmake, [*(m.target for m in mapped), *tests], findings)
     for item in mapped:
         if item.kind is Kind.PROGRAM and item.target.file_name:
@@ -1101,7 +1112,8 @@ def propose(
         document["test"] = {"separate": True}
     _check_frameworks(project, sources, document, findings)
     objects = {f.component.name for f in sources.programs if f.sources}
-    _carry_settings(project, mapped, tests, objects, document, bool(tables), findings)
+    named = {(section, name) for section, table in tables.items() for name in table}
+    _carry_settings(project, mapped, tests, objects, document, named, findings)
     _check_inherited([t for t in targets if t.sources], provided or Provided(), findings)
     text = tomlkit.dumps(document)
     try:
@@ -1247,31 +1259,14 @@ def _components(
     every = tuple(names[t.name] for t in libraries)
     for target in programs:
         name = names[target.name]
-        mains = [s for s in target.sources if PurePosixPath(s).stem == "main"]
-        if len(mains) != 1:
-            mains = [
-                s
-                for s in target.sources
-                if _MAIN.search((root / s).read_text(encoding="utf-8", errors="replace"))
-            ]
-        if len(mains) != 1:
-            findings.problems.append(
-                f"cannot tell which file of {target.name} has main(): {', '.join(target.sources)}"
-            )
+        program = _program_table(root, target, findings)
+        if program is None:
             continue
-        main = mains[0]
-        others = [s for s in target.sources if s != main]
-        table = {}
-        directory = _common(others) if others else None
-        if directory is not None:
-            table["sources"] = directory
-        if directory is None or PurePosixPath(main) != PurePosixPath(directory, "main.cpp"):
-            table["main"] = main
         used = uses(target)
         if set(used) != set(every):
-            table["uses"] = list(used)
-        bins[name] = table
-        mapped.append(Mapped(target, Kind.PROGRAM, name, used if "uses" in table else every))
+            program["uses"] = list(used)
+        bins[name] = program
+        mapped.append(Mapped(target, Kind.PROGRAM, name, used if "uses" in program else every))
 
     layout = {}
     tests_dir = _tests_dir(libraries, tests, default)
@@ -1279,6 +1274,39 @@ def _components(
         layout["tests"] = tests_dir
     tables = {key: value for key, value in (("lib", lib), ("bin", bins)) if value}
     return layout, tables, mapped
+
+
+def _program_table(root: Path, target: Target, findings: Findings) -> dict[str, Any] | None:
+    """A [bin.NAME] table's sources and main file, or None if its main file can't be found."""
+    mains = _main_by_name(target)
+    if not mains and len(target.sources) == 1:
+        mains = list(target.sources)
+    if len(mains) != 1:
+        mains = [
+            s
+            for s in target.sources
+            if _MAIN.search((root / s).read_text(encoding="utf-8", errors="replace"))
+        ]
+    if len(mains) != 1:
+        findings.problems.append(
+            f"cannot tell which file of {target.name} has main(): {', '.join(target.sources)}"
+        )
+        return None
+    main = mains[0]
+    others = [s for s in target.sources if s != main]
+    table: dict[str, Any] = {}
+    directory = _common(others) if others else None
+    if directory is not None:
+        table["sources"] = directory
+    if directory is None or PurePosixPath(main) != PurePosixPath(directory, "main.cpp"):
+        table["main"] = main
+    return table
+
+
+def _main_by_name(program: Target) -> list[str]:
+    """Its main file, if exactly one of its sources is named main, or else nothing."""
+    mains = [s for s in program.sources if PurePosixPath(s).stem == "main"]
+    return mains if len(mains) == 1 else []
 
 
 def _common(paths: Iterable[str]) -> str | None:
@@ -1295,25 +1323,23 @@ def _layout(
     targets: Sequence[Target],
     default: Layout,
     findings: Findings,
+    *,
+    named: bool = False,
 ) -> dict[str, str]:
-    """Return the layout settings that differ from cxy's defaults."""
+    """Return the layout settings that differ from cxy's defaults.
+
+    ``named`` is whether a [bin.NAME] table describes the program instead.
+    """
     layout: dict[str, str] = {}
     lib_dir = _common(library.sources) if library else None
     if lib_dir is not None and lib_dir != default.lib:
         layout["lib"] = lib_dir
 
     src_dir = None
-    if program is not None:
-        mains = [s for s in program.sources if PurePosixPath(s).stem == "main"]
-        if len(mains) == 1:
-            src_dir = str(PurePosixPath(mains[0]).parent)
-            if src_dir != default.src:
-                layout["src"] = src_dir
-        else:
-            findings.problems.append(
-                f"cxy needs the application's main() in a file named main.cpp, but "
-                f"{program.name} is built from {', '.join(program.sources)}"
-            )
+    if program is not None and not named:
+        src_dir = str(PurePosixPath(_main_by_name(program)[0]).parent)
+        if src_dir != default.src:
+            layout["src"] = src_dir
 
     tests_dir = _tests_dir([library] if library else [], tests, default)
     if tests_dir is not None and tests_dir not in (default.tests, "."):
@@ -1502,14 +1528,14 @@ def _carry_settings(
     tests: Sequence[Target],
     objects: set[str],
     document: tomlkit.TOMLDocument,
-    named: bool,
+    named: Set[tuple[str, str]],
     findings: Findings,
 ) -> None:
     """Carry the definitions and options that the project sets into the manifest.
 
     cxy gives every target the [build] settings, and passes a library's definitions on to
     whatever uses it, and to the tests. A program's reach the tests if they link its
-    ``objects``.
+    ``objects``. ``named`` holds the [lib.NAME] and [bin.NAME] tables, as (section, name).
     """
     everything = [*(item.target for item in mapped), *tests]
     if not everything:
@@ -1627,7 +1653,7 @@ def _carry_settings(
         name = item.target.name
         table = settings(defines[name], flags[name], link_flags.get(name, []))
         section = "lib" if item.kind is Kind.LIBRARY else "bin"
-        if named:
+        if (section, item.name) in named:
             existing: Any = document[section]
             existing[item.name].update(table)
             continue
@@ -1644,7 +1670,7 @@ def _carry_conditions(
     compiling: Sequence[Target],
     linked: Sequence[Target],
     document: tomlkit.TOMLDocument,
-    named: bool,
+    named: Set[tuple[str, str]],
     findings: Findings,
 ) -> None:
     """Write [when] tables for the settings that targets have only under conditions."""
@@ -1681,7 +1707,8 @@ def _carry_conditions(
                 )
                 continue
             section = "lib" if item.kind is Kind.LIBRARY else "bin"
-            put(condition, (section, item.name) if named else (section,), key, value)
+            path = (section, item.name) if (section, item.name) in named else (section,)
+            put(condition, path, key, value)
     if not when:
         return
     tables = tomlkit.table(is_super_table=True)

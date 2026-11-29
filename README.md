@@ -476,8 +476,8 @@ applies where you import is found. An interface library
 with headers in the project is a header-only library, with the definitions it passes on. Anything that cxy would build
 differently is a problem, and then `cxy.toml` is written only with `--force`:
 
-- an application whose `main()` is not in a file named `main.cpp`, or, with several programs, a
-  program whose main file cannot be found;
+- a program whose main file cannot be found. A program whose main file has another name, such
+  as `app.cpp`, is written as a `[bin.NAME]` table with `main`;
 - libraries or programs that cxy cannot tell apart, such as two in one directory;
 - files that one of them compiles and cxy would not, or the reverse;
 - compile definitions and options that cxy cannot give the same targets, such as one only for the

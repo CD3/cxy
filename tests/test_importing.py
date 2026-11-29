@@ -153,20 +153,61 @@ def test_headers_beside_sources(tmp_path):
 
 
 def test_what_cxy_cannot_build(tmp_path):
-    write(tmp_path, {"lib/a.cpp": "", "lib/unused.cpp": "", "src/app.cpp": ""})
+    write(tmp_path, {"lib/a.cpp": "", "lib/unused.cpp": "", "src/app.cpp": "", "src/b.cpp": ""})
     _, findings = propose(
         tmp_path,
         [
             Target("a", "STATIC_LIBRARY", sources=("lib/a.cpp",)),
-            Target("app", "EXECUTABLE", sources=("src/app.cpp",)),
+            Target("app", "EXECUTABLE", sources=("src/app.cpp", "src/b.cpp")),
             Target("vendored", "STATIC_LIBRARY", foreign=("/elsewhere/x.cpp",)),
         ],
         recipe=Recipe(),
     )
     problems = "\n".join(findings.problems)
     assert "vendored is built from files that are generated or outside" in problems
-    assert "main() in a file named main.cpp" in problems
+    assert "cannot tell which file of app has main(): src/app.cpp, src/b.cpp" in problems
     assert "would also compile" in problems and "lib/unused.cpp" in problems
+
+
+def test_program_with_another_main_file(tmp_path):
+    write(
+        tmp_path,
+        {
+            "include/demo/a.hpp": "",
+            "lib/a.cpp": "",
+            "src/app.cpp": "int main() {}\n",
+            "src/args.cpp": "",
+        },
+    )
+    include = ("include",)
+    manifest, findings = propose(
+        tmp_path,
+        [
+            Target("demo_lib", "STATIC_LIBRARY", sources=("lib/a.cpp",), includes=include),
+            Target(
+                "demo", "EXECUTABLE", "demo", ("src/app.cpp", "src/args.cpp"), links=("demo_lib",)
+            ),
+        ],
+    )
+    assert findings.problems == []
+    # [layout] still describes the library, so it keeps the project's name.
+    assert manifest.layout == manifests.Layout()
+    library, program = manifest.components
+    assert (library.name, library.directory, library.include) == ("demo", "lib", "include")
+    assert (program.name, program.directory, program.main, program.uses) == (
+        "demo",
+        "src",
+        "src/app.cpp",
+        (library.name,),
+    )
+
+    # A program built from one file needs no main() search.
+    solo = tmp_path / "solo"
+    write(solo, {"tools/one.cpp": ""})
+    manifest, findings = propose(solo, [Target("one", "EXECUTABLE", "one", ("tools/one.cpp",))])
+    assert findings.problems == []
+    program = manifest.components[-1]
+    assert (program.name, program.directory, program.main) == ("one", None, "tools/one.cpp")
 
 
 def test_libraries_in_one_directory(tmp_path):
