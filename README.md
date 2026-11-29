@@ -33,6 +33,14 @@ cxy build -D TRACE=1       # a definition for this build only, as if added to [b
 
 Commands: `new`, `init`, `import`, `configure`, `build`, `run`, `test`, `install`, `add`, `remove`, `fmt`, `lint`, `lock`, `export`, `clean`.
 
+### On Windows
+
+cxy uses whichever Visual C++ compiler is set up in the shell, so run it from the **x64 Native
+Tools Command Prompt for VS 2022**, in the Start menu. The Developer Command Prompt and Developer
+PowerShell set up the 32-bit compiler, while Conan builds the dependencies for 64-bit, so a build
+fails to link with "library machine type 'x64' conflicts with target machine type 'x86'". If that
+happened, run `cxy clean` in the right prompt, since CMake remembers the compiler it found.
+
 
 ## Why?
 

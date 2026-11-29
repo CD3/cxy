@@ -37,7 +37,7 @@ this, because it calls `vcvars64.bat` first.
 - Also check, after configuring, that the compiler CMake chose matches the profile's `arch`, and
   stop with an error that names both and says to run `cxy clean`, rather than failing to link.
 - Add a Windows end-to-end job that doesn't call `vcvars64.bat`.
-- Until then, the README should say to use the x64 Native Tools Command Prompt.
+- Until then, the README says to use the x64 Native Tools Command Prompt.
 
 ## Install command
 
