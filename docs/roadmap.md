@@ -39,6 +39,25 @@ this, because it calls `vcvars64.bat` first.
 - Add a Windows end-to-end job that doesn't call `vcvars64.bat`.
 - Until then, the README says to use the x64 Native Tools Command Prompt.
 
+## Visual Studio
+
+Visual Studio can't open a managed build usefully: the generated `CMakeLists.txt` is in
+`build/cxy/source/<type>/`, is rewritten when `cxy.toml` changes, and needs Conan's toolchain, so
+opening it would configure a second build of its own without the dependencies. What works today,
+untested, is `cxy export`, then `conan install . -s build_type=Debug --build=missing`, which writes
+`CMakeUserPresets.json` at the root, then opening the folder. The export is a snapshot, so it
+must be run again after adding or removing files or changing `cxy.toml`.
+
+- Let Visual Studio open the managed build itself, so that it builds in cxy's `build/` with
+  Conan's toolchain, and cxy and the IDE share one build.
+- Check whether `.vs/CMakeWorkspaceSettings.json`, whose `sourceDirectory` can name another
+  directory, can point it at the generated `CMakeLists.txt`.
+- Or write a `CMakeUserPresets.json` at the root with cxy's build directories, toolchain and
+  generator. Presets belong beside a `CMakeLists.txt`, so this may need the setting above too.
+- Conan's presets for Visual C++ with Ninja name the architecture, so Visual Studio should set up
+  the x64 compiler itself. Check that, since it would avoid the x86 problem above.
+- Test both with VS 2022 on Windows first.
+
 ## Install command
 
 Done: `cxy install` builds in Release and runs `cmake --install` for the `runtime` component,
