@@ -18,7 +18,7 @@ from typing import Any
 
 import tomlkit
 
-from cxy.core import closure, genex, imported, merging, pipeline, testing, tools
+from cxy.core import closure, configuring, genex, imported, merging, pipeline, testing, tools
 from cxy.core import manifest as manifests
 from cxy.core.errors import CxyError
 from cxy.core.manifest import STANDARDS, Kind, Layout, Manifest, OptionValue
@@ -42,6 +42,7 @@ _LINKED_KINDS = {"EXECUTABLE", "SHARED_LIBRARY", "MODULE_LIBRARY"}
 _STANDARD_COMMANDS = {"set_property", "set_target_properties", "target_compile_features"}
 _CMAKE_OPTIONS_IGNORED = {"BUILD_TESTING"}
 _TARGETS_FILE = "cxy-import-targets.json"
+_CONFIGURED_FILE = "cxy-import-configured.jsonl"
 # CMake's File API leaves out interface libraries without sources, and the links to them, so
 # a file included by project() lists the targets once the top-level directory is done.
 _TARGETS_HOOK = r"""# Written by cxy import.
@@ -149,6 +150,60 @@ if(NOT _cxy_import_listing)
       endforeach()
     endwhile()
     file(WRITE "${CMAKE_BINARY_DIR}/cxy-import-targets.json" "[${entries}]\n")
+  endfunction()
+
+  # Record each configure_file call, with the values of the variables that its template uses
+  # where it is called, and then make it. Its own variables have names that templates won't
+  # use, since they hide the caller's.
+  function(configure_file)
+    get_filename_component(
+      _cxy_import_in "${ARGV0}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+    get_filename_component(
+      _cxy_import_out "${ARGV1}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_BINARY_DIR}")
+    set(_cxy_import_options "${ARGV}")
+    list(REMOVE_AT _cxy_import_options 0 1)
+    set(_cxy_import_names "")
+    if(EXISTS "${_cxy_import_in}" AND NOT IS_DIRECTORY "${_cxy_import_in}")
+      file(READ "${_cxy_import_in}" _cxy_import_text)
+      string(REGEX MATCHALL "@[A-Za-z_0-9/.+-]+@" _cxy_import_found "${_cxy_import_text}")
+      foreach(_cxy_import_item IN LISTS _cxy_import_found)
+        string(REGEX REPLACE "^@(.*)@$" "\\1" _cxy_import_item "${_cxy_import_item}")
+        list(APPEND _cxy_import_names "${_cxy_import_item}")
+      endforeach()
+      string(REGEX MATCHALL "[$][{][A-Za-z_0-9/.+-]+[}]" _cxy_import_found
+        "${_cxy_import_text}")
+      foreach(_cxy_import_item IN LISTS _cxy_import_found)
+        string(REGEX REPLACE "^[$][{](.*)[}]$" "\\1" _cxy_import_item "${_cxy_import_item}")
+        list(APPEND _cxy_import_names "${_cxy_import_item}")
+      endforeach()
+      string(REGEX MATCHALL "#[ \t]*cmakedefine(01)?[ \t]+[A-Za-z_0-9]+" _cxy_import_found
+        "${_cxy_import_text}")
+      foreach(_cxy_import_item IN LISTS _cxy_import_found)
+        string(REGEX REPLACE ".*[ \t]" "" _cxy_import_item "${_cxy_import_item}")
+        list(APPEND _cxy_import_names "${_cxy_import_item}")
+      endforeach()
+      list(REMOVE_DUPLICATES _cxy_import_names)
+    endif()
+    set(_cxy_import_values "")
+    set(_cxy_import_separator "")
+    foreach(_cxy_import_item IN LISTS _cxy_import_names)
+      if(DEFINED "${_cxy_import_item}")
+        _cxy_import_quote(_cxy_import_value "${${_cxy_import_item}}")
+      else()
+        set(_cxy_import_value "null")
+      endif()
+      _cxy_import_quote(_cxy_import_item "${_cxy_import_item}")
+      string(APPEND _cxy_import_values
+        "${_cxy_import_separator}${_cxy_import_item}: ${_cxy_import_value}")
+      set(_cxy_import_separator ", ")
+    endforeach()
+    _cxy_import_quote(_cxy_import_in "${_cxy_import_in}")
+    _cxy_import_quote(_cxy_import_out "${_cxy_import_out}")
+    _cxy_import_array(_cxy_import_options ${_cxy_import_options})
+    file(APPEND "${CMAKE_BINARY_DIR}/cxy-import-configured.jsonl"
+      "{\"input\": ${_cxy_import_in}, \"output\": ${_cxy_import_out}, "
+      "\"options\": ${_cxy_import_options}, \"values\": {${_cxy_import_values}}}\n")
+    _configure_file(${ARGV})
   endfunction()
 
   cmake_policy(POP)
@@ -274,6 +329,19 @@ def conan_provides(install_output: str) -> Provided:
 
 
 @dataclass(frozen=True)
+class ConfigureCall:
+    """A configure_file call that the hook recorded."""
+
+    input: str
+    output: str
+    """Both absolute. The output may be a directory, to write the input's name in."""
+    options: tuple[str, ...] = ()
+    values: Mapping[str, str | None] = field(default_factory=dict)
+    """The variables that the input may use, and their values where it was called, or None
+    for those that were not set."""
+
+
+@dataclass(frozen=True)
 class CMakeProject:
     name: str
     version: str | None = None
@@ -288,6 +356,9 @@ class CMakeProject:
 
     inputs: tuple[str, ...] = ()
     """The project's CMake files that configuring read, relative to the project root."""
+
+    configured: tuple[ConfigureCall, ...] = ()
+    """The configure_file calls after the first project(), in order."""
 
 
 Choose = Callable[[merging.Conflict], bool]
@@ -533,6 +604,7 @@ def _configure(root: Path, build: Path, toolchain: Path, options: BuildOptions) 
     hook = build / "cxy-import-targets.cmake"
     hook.write_text(_TARGETS_HOOK, encoding="utf-8")
     (build / _TARGETS_FILE).unlink(missing_ok=True)
+    (build / _CONFIGURED_FILE).unlink(missing_ok=True)
     tools.status("Configuring", "the CMake project")
     tools.run(
         "cmake",
@@ -782,7 +854,30 @@ def read_cmake(
         toolchain_standard=int(toolchain_standard[1]) if toolchain_standard else None,
         options=_cmake_options(cache["entries"]),
         inputs=tuple(read),
+        configured=_configure_calls(build / _CONFIGURED_FILE),
     )
+
+
+def _configure_calls(path: Path) -> tuple[ConfigureCall, ...]:
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return ()
+    calls = []
+    for line in lines:
+        try:
+            data = json.loads(line)
+            calls.append(
+                ConfigureCall(
+                    data["input"],
+                    data["output"],
+                    tuple(data["options"]),
+                    dict(data["values"]),
+                )
+            )
+        except (ValueError, KeyError, TypeError) as error:
+            raise CxyError(f"could not understand {path}: {error}") from error
+    return tuple(calls)
 
 
 def _json(path: Path) -> Any:
@@ -1063,20 +1158,6 @@ def propose(
         if "C" in target.languages:
             findings.problems.append(f"{target.name} compiles C, which cxy cannot build yet")
         targets.append(target)
-    searching: dict[str, list[str]] = {}
-    for target in targets:
-        for directory in target.generated_includes:
-            searching.setdefault(directory, []).append(target.name)
-    for directory, names in searching.items():
-        if build is not None and any((build / directory / o).is_file() for o in configured):
-            continue
-        who = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
-        verb = "includes" if len(names) == 1 else "include"
-        findings.problems.append(
-            f"{who} {verb} headers from {directory} in the build tree, which cxy does not "
-            "write; if configure_file writes them, declare them in [configure.files] in "
-            f"{manifests.FILENAME} and import with --update"
-        )
 
     for target in targets:
         if target.unreadable:
@@ -1147,11 +1228,16 @@ def propose(
     document = _document(name, version, std, recipe, layout)
     for section, named in tables.items():
         document[section] = named
+    _carry_configured(root, build, cmake, targets, mapped, tables, document, configured, findings)
     try:
         manifest = manifests.parse(tomlkit.dumps(document))
     except CxyError as error:
         findings.problems.append(f"cxy cannot describe the project this way: {error}")
         return tomlkit.dumps(document)
+    try:
+        configuring.check(root, manifest, resolved=False)
+    except CxyError as error:
+        findings.problems.append(str(error))
     project = Project(root, manifest)
     try:
         sources = project.sources()
@@ -1353,6 +1439,162 @@ def _program_table(root: Path, target: Target, findings: Findings) -> dict[str, 
     if directory is None or PurePosixPath(main) != PurePosixPath(directory, "main.cpp"):
         table["main"] = main
     return table
+
+
+def _carry_configured(
+    root: Path,
+    build: Path | None,
+    cmake: CMakeProject,
+    targets: Sequence[Target],
+    mapped: Sequence[Mapped],
+    tables: Mapping[str, Any],
+    document: tomlkit.TOMLDocument,
+    configured: Sequence[str],
+    findings: Findings,
+) -> None:
+    """Write [configure] for the project's configure_file calls, and report the directories in
+    the build tree that targets search for headers that the calls don't account for.
+
+    ``configured`` holds the outputs that the cxy.toml being updated configures.
+    """
+    searching: dict[str, list[Target]] = {}
+    for target in targets:
+        for directory in target.generated_includes:
+            searching.setdefault(directory, []).append(target)
+    components = {item.target.name: item for item in mapped}
+    accounted: set[str] = set()
+    values: dict[str, str] = {}
+    set_by: dict[str, str] = {}
+    files: dict[str, dict[str, Any]] = {}
+    if build is not None:
+        root = root.resolve()
+        build = build.resolve()
+        outputs = []
+        for call in cmake.configured:
+            output = Path(call.output)
+            if output.is_dir():
+                output = output / Path(call.input).name
+            outputs.append(output.resolve())
+        read = {Path(call.input).resolve() for call in cmake.configured}
+        written: dict[Path, str] = {}
+        for call, output in zip(cmake.configured, outputs, strict=True):
+            source = Path(call.input).resolve()
+            entry: dict[str, Any] = {}
+            if source in written:
+                entry["from"] = written[source]
+                what = f"the output of configure.files.{written[source]}"
+            elif source.is_relative_to(root) and not source.is_relative_to(build):
+                entry["input"] = what = source.relative_to(root).as_posix()
+            else:
+                continue  # CMake's own modules, for example
+            if not output.is_relative_to(build):
+                findings.problems.append(
+                    f"configure_file writes {output} from {what}, outside the build tree, "
+                    "which cxy does not do"
+                )
+                continue
+            below = PurePosixPath(output.relative_to(build).as_posix())
+            homes = [
+                (directory, target)
+                for directory, searchers in searching.items()
+                if below.is_relative_to(directory)
+                for target in searchers
+                if target.name in components
+            ]
+            if homes:
+                # The deepest directory is the one that #include names the file from, and a
+                # library that has it passes it on to what uses it.
+                deepest = max(len(PurePosixPath(d).parts) for d, _ in homes)
+                homes = [(d, t) for d, t in homes if len(PurePosixPath(d).parts) == deepest]
+                directory, target = next(
+                    ((d, t) for d, t in homes if components[t.name].kind is Kind.LIBRARY),
+                    homes[0],
+                )
+                item = components[target.name]
+                section = "lib" if item.kind is Kind.LIBRARY else "bin"
+                entry["output"] = below.relative_to(directory).as_posix()
+                entry["into"] = f"{section}.{item.name}" if section in tables else section
+                accounted.add(directory)
+            elif output in read:
+                entry["output"] = below.name
+            else:
+                findings.warnings.append(
+                    f"cxy leaves out the configure_file call for {what}, since nothing includes "
+                    f"{below} from the build tree"
+                )
+                continue
+            options = set(call.options)
+            if "COPYONLY" in options:
+                entry["substitute"] = "none"
+            elif "@ONLY" not in options:
+                entry["substitute"] = "all"
+            if "ESCAPE_QUOTES" in options:
+                entry["escape-quotes"] = True
+            if "NEWLINE_STYLE" in options:
+                findings.warnings.append(
+                    f"cxy configures {what} with the template's own line endings, not "
+                    "NEWLINE_STYLE's"
+                )
+            text = source.read_text(encoding="utf-8", errors="replace")
+            for variable in configuring.references(text, entry.get("substitute", "at")):
+                value = call.values.get(variable)
+                if value is None:
+                    findings.warnings.append(
+                        f"{variable} is not set where {what} is configured, so its value is empty"
+                    )
+                    value = ""
+                if "\n" in value or "\r" in value:
+                    findings.problems.append(
+                        f"{variable} has more than one line where {what} is configured, which "
+                        "[configure.values] cannot hold"
+                    )
+                elif variable in values and values[variable] != value:
+                    findings.problems.append(
+                        f"{variable} is {values[variable]!r} where {set_by[variable]} is "
+                        f"configured, but {value!r} where {what} is; [configure.values] holds "
+                        "one value for each name"
+                    )
+                elif variable not in values:
+                    values[variable] = value
+                    set_by[variable] = what
+            base = _package_name(PurePosixPath(entry["output"]).name.split(".")[0])
+            if "into" not in entry:
+                base = f"{base}-step"
+            name, number = base, 2
+            while name in files:
+                name, number = f"{base}-{number}", number + 1
+            files[name] = entry
+            written[output] = name
+        # Intermediates that no entry reads any more, since what read them was left out.
+        while unread := [
+            n
+            for n, e in files.items()
+            if "into" not in e and not any(o.get("from") == n for o in files.values())
+        ]:
+            for name in unread:
+                del files[name]
+    for directory, searchers in searching.items():
+        if directory in accounted:
+            continue
+        if build is not None and any((build / directory / o).is_file() for o in configured):
+            continue
+        names = [t.name for t in searchers]
+        who = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+        verb = "includes" if len(names) == 1 else "include"
+        findings.problems.append(
+            f"{who} {verb} headers from {directory} in the build tree, which no configure_file "
+            "call that cxy can describe writes; cxy writes only configured files there"
+        )
+    if not files:
+        return
+    configure = tomlkit.table(is_super_table=True)
+    if values:
+        configure["values"] = values
+    entries = tomlkit.table(is_super_table=True)
+    for name, entry in files.items():
+        entries[name] = entry
+    configure["files"] = entries
+    document["configure"] = configure
 
 
 def _main_by_name(program: Target) -> list[str]:

@@ -7,8 +7,10 @@
 - `[configure.files.NAME]` and `[configure.values]` declare headers that CMake's `configure_file`
   makes from templates, such as a version header, in managed builds and exported projects. cxy
   checks that every variable a template uses has a value, and an entry can read another's output
-  with `from`, for projects that configure a file twice. `cxy import` reports headers that a
-  project includes from its build tree, rather than leaving them out silently.
+  with `from`, for projects that configure a file twice. `cxy import` writes them from the project's
+  `configure_file` calls, which a hook records with their values as CMake configures, and
+  reports other headers that a project includes from its build tree, rather than leaving them
+  out silently.
 - `cxy install` builds the programs with optimizations and installs them to `~/.local`, or
   `--prefix`, with the shared libraries they use. The generated and exported `CMakeLists.txt`
   have `install()` rules, so CMake does the work, and `cmake --install` works without cxy.

@@ -6,7 +6,14 @@ import pytest
 
 from cxy.core import importing
 from cxy.core import manifest as manifests
-from cxy.core.importing import CMakeProject, Findings, Recipe, Requirement, Target
+from cxy.core.importing import (
+    CMakeProject,
+    ConfigureCall,
+    Findings,
+    Recipe,
+    Requirement,
+    Target,
+)
 
 
 def install_output(*dependencies, **root):
@@ -228,14 +235,123 @@ def test_configured_headers(tmp_path):
     cmake = CMakeProject("Demo", "1.0", tuple(targets))
     importing.propose(tmp_path, RECIPE, cmake, findings, build=build)
     assert findings.problems == [
-        "demo_lib and demo include headers from generated in the build tree, which cxy does not "
-        "write; if configure_file writes them, declare them in [configure.files] in cxy.toml "
-        "and import with --update"
+        "demo_lib and demo include headers from generated in the build tree, which no "
+        "configure_file call that cxy can describe writes; cxy writes only configured files there"
     ]
     # Once cxy.toml configures a file that is there, the directory is accounted for.
     findings = Findings()
     importing.propose(tmp_path, RECIPE, cmake, findings, build=build, configured=["demo/version.h"])
     assert findings.problems == []
+
+
+def test_configure_file_calls(tmp_path):
+    write(
+        tmp_path,
+        {
+            "include/demo/a.hpp": "",
+            "lib/a.cpp": "",
+            "src/main.cpp": "",
+            "cmake/version.h.in": '"@@PROJECT_NAME@_FULL_VERSION@ @UNSET@"\n',
+            "cmake/config.h.in": "#cmakedefine01 LOGGING\n${PORT} ${PROJECT_NAME}\n",
+            "cmake/unused.txt.in": "@PROJECT_NAME@\n",
+        },
+    )
+    build = tmp_path / "build"
+    write(build, {"tmp/version.h": '"@Demo_FULL_VERSION@ "\n', "gen/demo/version.h": ""})
+    (build / "gen" / "demo" / "config.h").write_text("")
+
+    def call(source, output, *options, **values):
+        return ConfigureCall(str(source), str(output), options, values)
+
+    calls = (
+        # CMake's own modules configure files too.
+        call("/usr/share/cmake/Modules/CTestConfig.in", build / "Dart.tcl"),
+        call(
+            tmp_path / "cmake/version.h.in",
+            build / "tmp/version.h",
+            "@ONLY",
+            PROJECT_NAME="Demo",
+            UNSET=None,
+        ),
+        call(
+            build / "tmp/version.h",
+            build / "gen/demo",
+            "@ONLY",
+            Demo_FULL_VERSION="1.4.9-r3",
+        ),
+        call(
+            tmp_path / "cmake/config.h.in",
+            build / "gen/demo/config.h",
+            "ESCAPE_QUOTES",
+            "NEWLINE_STYLE",
+            "UNIX",
+            LOGGING="ON",
+            PORT="80",
+            PROJECT_NAME="Other",
+        ),
+        call(tmp_path / "cmake/unused.txt.in", build / "unused.txt", PROJECT_NAME="Demo"),
+    )
+    targets = (
+        Target(
+            "demo_lib",
+            "STATIC_LIBRARY",
+            sources=("lib/a.cpp",),
+            includes=("include",),
+            generated_includes=("gen",),
+        ),
+        Target("demo", "EXECUTABLE", "demo", ("src/main.cpp",), generated_includes=("gen",)),
+    )
+    findings = Findings()
+    cmake = CMakeProject("Demo", "1.0", targets, configured=calls)
+    text = importing.propose(tmp_path, RECIPE, cmake, findings, build=build)
+    assert findings.problems == [
+        "PROJECT_NAME is 'Demo' where cmake/version.h.in is configured, but 'Other' where "
+        "cmake/config.h.in is; [configure.values] holds one value for each name"
+    ]
+    assert "UNSET is not set where cmake/version.h.in is configured, so its value is empty" in (
+        findings.warnings
+    )
+    assert any(
+        "leaves out the configure_file call for cmake/unused.txt.in" in w for w in findings.warnings
+    )
+    assert any("NEWLINE_STYLE" in w for w in findings.warnings)
+    manifest = manifests.parse(text)
+    assert manifest.configure_values == {
+        "PROJECT_NAME": "Demo",
+        "UNSET": "",
+        "Demo_FULL_VERSION": "1.4.9-r3",
+        "LOGGING": "ON",
+        "PORT": "80",
+    }
+    step, version, config = manifest.configured_files
+    assert (step.name, step.input, step.output, step.into) == (
+        "version-step",
+        "cmake/version.h.in",
+        "version.h",
+        None,
+    )
+    assert (version.name, version.after, version.output, version.into) == (
+        "version",
+        "version-step",
+        "demo/version.h",
+        "lib.demo",
+    )
+    assert (config.output, config.substitute, config.escape_quotes) == (
+        "demo/config.h",
+        "all",
+        True,
+    )
+
+
+def test_configure_file_outside_the_build_tree(tmp_path):
+    write(tmp_path, {"lib/a.cpp": "", "a.h.in": ""})
+    calls = (ConfigureCall(str(tmp_path / "a.h.in"), str(tmp_path / "lib/a.h"), ("@ONLY",)),)
+    cmake = CMakeProject(
+        "Demo", "1.0", (Target("a", "STATIC_LIBRARY", sources=("lib/a.cpp",)),), configured=calls
+    )
+    findings = Findings()
+    importing.propose(tmp_path, RECIPE, cmake, findings, build=tmp_path / "build")
+    assert any("outside the build tree" in p for p in findings.problems)
 
 
 def test_libraries_in_one_directory(tmp_path):
@@ -614,6 +730,59 @@ add_executable(all_tests tests/all.cpp apps/shout/loud.cpp)
 target_include_directories(all_tests PRIVATE apps/shout)
 target_link_libraries(all_tests PRIVATE text Catch2::Catch2WithMain)
 """
+
+
+CONFIGURED_CMAKELISTS = """\
+cmake_minimum_required(VERSION 3.17)
+project(Demo VERSION 1.4.9 LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+include(CTest)
+set(Demo_FULL_VERSION "1.4.9-r3")
+set(output "hidden by nothing")
+configure_file(cmake/version.h.in ${CMAKE_BINARY_DIR}/tmp/version.h @ONLY)
+configure_file(${CMAKE_BINARY_DIR}/tmp/version.h ${CMAKE_BINARY_DIR}/generated/demo/version.h @ONLY)
+add_library(demo_lib lib/greet.cpp)
+target_include_directories(demo_lib PUBLIC include ${CMAKE_BINARY_DIR}/generated)
+add_executable(demo src/main.cpp)
+target_link_libraries(demo PRIVATE demo_lib)
+"""
+
+
+@pytest.mark.e2e
+def test_import_configure_file(tmp_path):
+    write(
+        tmp_path,
+        {
+            "CMakeLists.txt": CONFIGURED_CMAKELISTS,
+            "conanfile.txt": "[generators]\nCMakeDeps\nCMakeToolchain\n",
+            "cmake/version.h.in": "#pragma once\n"
+            '#define DEMO_VERSION "@@PROJECT_NAME@_FULL_VERSION@ @output@"\n',
+            "include/demo/greet.hpp": "#pragma once\nconst char* greeting();\n",
+            "lib/greet.cpp": '#include "demo/greet.hpp"\n#include "demo/version.h"\n'
+            "const char* greeting() { return DEMO_VERSION; }\n",
+            "src/main.cpp": '#include <cstdio>\n#include "demo/greet.hpp"\n'
+            "int main() { std::puts(greeting()); }\n",
+        },
+    )
+    result = cxy("import", cwd=tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    manifest = manifests.load(tmp_path / "cxy.toml")
+    # The hook's own variables don't hide the project's, such as output.
+    assert manifest.configure_values == {
+        "PROJECT_NAME": "Demo",
+        "output": "hidden by nothing",
+        "Demo_FULL_VERSION": "1.4.9-r3",
+    }
+    assert [(f.name, f.into) for f in manifest.configured_files] == [
+        ("version-step", None),
+        ("version", "lib.demo"),
+    ]
+    run = cxy("run", cwd=tmp_path)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert run.stdout.splitlines()[-1] == "1.4.9-r3 hidden by nothing"
+    update = cxy("import", "--update", cwd=tmp_path)
+    assert update.returncode == 0, update.stdout + update.stderr
+    assert "Problem" not in update.stderr
 
 
 @pytest.mark.e2e

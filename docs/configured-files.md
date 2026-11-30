@@ -1,7 +1,7 @@
 # Design: configured files
 
-Status: accepted, with the decisions below. Phase 1 is implemented, except mapping configured
-headers to their templates for isolated tests.
+Status: accepted, with the decisions below. Phases 1 and 2 are implemented, except mapping
+configured headers to their templates for isolated tests.
 
 ## Problem
 
@@ -189,8 +189,8 @@ into = "lib.core"
 
 - **Why `"at"` is the default.** C++ rarely contains `@NAME@`, but it can contain `${`, for
   example in raw strings. Import writes `substitute` whenever it differs.
-- **`NEWLINE_STYLE`.** It isn't offered in phase 1. Compilers don't care, and import reports it as
-  a problem.
+- **`NEWLINE_STYLE`.** It isn't offered in phase 1. Compilers don't care, and import warns that
+  it is left out.
 - **What two-step chains are for.**
   - Building a variable name from another variable, as in `@@PROJECT_NAME@_FULL_VERSION@`.
   - A first pass with `@ONLY` that fills in values which themselves refer to `${VAR}`, then a
@@ -327,6 +327,12 @@ the build-tree directory once `cxy package` installs headers.
 
   - Options map too: `@ONLY` becomes `"at"`, `COPYONLY` becomes `"none"` and `ESCAPE_QUOTES`
     becomes `escape-quotes`.
+  - Entries are named after their outputs, such as `version`, and an intermediate gets
+    `-step`, such as `version-step`.
+  - A variable that isn't set where a template is configured gets an empty value, with a
+    warning, since that is what CMake writes.
+  - A call whose output nothing includes or reads is left out with a warning. Calls on
+    templates outside the project, such as CTest's, are ignored.
   - Values come from the hook's record, as strings. Two calls that see different values for the
     same name are a problem, since `[configure.values]` holds one value for each name.
 - The merge needs nothing new: entries and values are tables.

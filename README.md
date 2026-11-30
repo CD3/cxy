@@ -525,9 +525,13 @@ differently is a problem, and then `cxy.toml` is written only with `--force`:
 - flags and libraries from somewhere other than Conan, such as CMake's `FindOpenMP`;
 - tool requirements other than CMake and Ninja, and options for packages that are not direct
   dependencies;
-- headers included from the build tree, such as those that `configure_file` writes. Import
-  can't find the calls yet: declare them in [configure.files](#configured-files), with
-  `--force` the first time, and `cxy import --update` then finds the headers accounted for.
+- headers included from the build tree that no `configure_file` call writes, such as those of
+  a custom command, and `configure_file` calls that cxy can't describe: one that writes into
+  the source tree, or two that see different values for a variable.
+
+`configure_file` calls become [configured files](#configured-files), with the values that their
+templates use where they are called. Import records them as CMake makes them, so it reads no
+CMake code. Calls whose output nothing includes are left out, with a warning.
 
 Warnings are for what to check, such as a C++ standard that only comes from your Conan profile. A
 recipe or `CMakeLists.txt` can run any code, so only import projects that you trust.

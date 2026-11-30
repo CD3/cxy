@@ -90,6 +90,17 @@ def check(root: Path, manifest: Manifest, *, resolved: bool) -> None:
                     )
 
 
+def references(text: str, substitute: str) -> list[str]:
+    """The names of the variables that a template uses, in order, once each."""
+    if substitute == "none":
+        return []
+    names = [m[3] for m in _DEFINE.finditer(text)]
+    names += [m[1] for m in _AT.finditer(text)]
+    if substitute == "all":
+        names += [m[1] for m in _VARIABLE.finditer(text)]
+    return list(dict.fromkeys(names))
+
+
 def _check_references(
     entry: ConfiguredFile, source: str, text: str, needed: set[str], anywhere: set[str]
 ) -> None:
