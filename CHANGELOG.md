@@ -4,6 +4,8 @@
 
 ### Added
 
+- `docs/examples.md`, example projects with their trees and `cxy.toml` files, from the fewest
+  settings to dependencies, tests, `[when]` tables and configured files.
 - `[configure.files.NAME]` and `[configure.values]` declare headers that CMake's `configure_file`
   makes from templates, such as a version header, in managed builds and exported projects. cxy
   checks that every variable a template uses has a value, and an entry can read another's output

@@ -75,6 +75,8 @@ needs to write some configuration files and call commands. Python works great fo
 
 ## cxy.toml
 
+[Examples](docs/examples.md) show projects from the simplest to the more complicated.
+
 ```toml
 [package]
 name = "hello"
