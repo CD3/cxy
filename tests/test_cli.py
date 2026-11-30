@@ -504,6 +504,90 @@ def test_export_builds_without_cxy(tmp_path):
     assert "extra.cpp" in (project / "CMakeLists.txt").read_text()
 
 
+CONFIGURED = """
+[configure.values]
+PROJECT_NAME = "Demo"
+Demo_FULL_VERSION = "1.4.9-r3"
+LOGGING = true
+PLATFORM = "unix"
+
+[when.windows.configure.values]
+PLATFORM = "windows"
+
+[configure.files.config]
+input = "cmake/config.h.cmake"
+output = "demo/config.h"
+into = "lib"
+
+[configure.files.version-template]
+input = "src/version.h.in"
+output = "version.h"
+
+[configure.files.version]
+from = "version-template"
+output = "version.h"
+into = "bin"
+"""
+
+CONFIGURED_MAIN = """\
+#include <iostream>
+
+#include "demo/config.h"
+#include "version.h"
+
+int main() { std::cout << VERSION << ' ' << PLATFORM << ' ' << LOGGING << '\\n'; }
+"""
+
+
+@pytest.mark.e2e
+def test_configured_files(tmp_path):
+    cxy("new", "demo", cwd=tmp_path)
+    project = tmp_path / "demo"
+    with (project / "cxy.toml").open("a") as file:
+        file.write(CONFIGURED)
+    # gersemi would format a .cmake file, but this one is a template.
+    template = '#pragma once\n#cmakedefine01 LOGGING\n#define  PLATFORM   "@PLATFORM@"\n'
+    (project / "cmake").mkdir()
+    (project / "cmake" / "config.h.cmake").write_text(template)
+    (project / "src" / "version.h.in").write_text(
+        '#pragma once\n#define VERSION "@@PROJECT_NAME@_FULL_VERSION@"\n'
+    )
+    (project / "src" / "main.cpp").write_text(CONFIGURED_MAIN)
+    platform = "windows" if sys.platform == "win32" else "unix"
+    result = cxy("run", cwd=project)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines()[-1] == f"1.4.9-r3 {platform} 1"
+    assert cxy("fmt", cwd=project).returncode == 0
+    assert (project / "cmake" / "config.h.cmake").read_text() == template
+
+    # A value that nothing sets is an error, rather than nothing in the file.
+    text = (project / "cxy.toml").read_text()
+    (project / "cxy.toml").write_text(text.replace('Demo_FULL_VERSION = "1.4.9-r3"\n', ""))
+    result = cxy("build", cwd=project)
+    assert result.returncode == 1
+    assert "uses Demo_FULL_VERSION, which [configure.values] does not set" in result.stderr
+    (project / "cxy.toml").write_text(text)
+
+    assert cxy("export", cwd=project).returncode == 0
+    (project / "cxy.toml").rename(tmp_path / "cxy.toml")
+
+    def tool(*command):
+        done = subprocess.run(command, cwd=project, capture_output=True, text=True)
+        assert done.returncode == 0, done.stdout + done.stderr
+        return done.stdout
+
+    generator = "tools.cmake.cmaketoolchain:generator=Ninja"
+    tool("conan", "install", ".", "--build=missing", "-s", "compiler.cppstd=20", "-c", generator)
+    tool("cmake", "--preset", "conan-release")
+    tool("cmake", "--build", "--preset", "conan-release")
+    program = next(
+        p
+        for p in (project / "build").rglob("demo*")
+        if p.stem == "demo" and p.is_file() and p.suffix in ("", ".exe")
+    )
+    assert tool(str(program)) == f"1.4.9-r3 {platform} 1\n"
+
+
 @pytest.mark.e2e
 def test_lock_follows_the_manifest(tmp_path):
     cxy("new", "demo", cwd=tmp_path)

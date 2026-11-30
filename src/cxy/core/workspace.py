@@ -34,7 +34,22 @@ class Workspace:
         return self.project.manifest.tools if self.project else {}
 
     def files(self, paths: Sequence[str] = ()) -> list[Path]:
-        """Return the files in the workspace, or just those under the given paths."""
+        """Return the files in the workspace, or just those under the given paths.
+
+        Templates of configured files are left out, even when named: they are not yet C++, or
+        CMake, though a name such as config.h.cmake may look like it.
+        """
+        templates = set()
+        if self.project:
+            manifest = self.project.manifest
+            templates = {
+                (self.project.root / entry.input).resolve()
+                for entry in manifest.configured_files
+                if entry.input is not None
+            }
+        return [path for path in self._files(paths) if path.resolve() not in templates]
+
+    def _files(self, paths: Sequence[str]) -> list[Path]:
         if not paths:
             return self.project.files() if self.project else self._list(self.root)
         found: set[Path] = set()

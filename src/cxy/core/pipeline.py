@@ -9,7 +9,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from cxy.core import closure, cmake, conan, formatting, imported, testing, tools
+from cxy.core import closure, cmake, conan, configuring, formatting, imported, testing, tools
 from cxy.core import lock as locks
 from cxy.core import manifest as manifests
 from cxy.core import options as package_options
@@ -564,6 +564,7 @@ def _prepare(project: Project, options: BuildOptions, sources: Sources) -> Path:
     # Report project errors before running tools.
     manifest = _with_defines(project.manifest, options)
     cmake.cmakelists(manifest, sources, {}, programs=testing.plan(project, sources))
+    configuring.check(project.root, project.manifest, resolved=False)
     create_build_dir(project)
     return project.build_dir / options.build_type.lower()
 
@@ -612,6 +613,7 @@ def configure(
     built = _for_host(project, options)
     graph = _install(built, options, directory)
     manifest = built.manifest
+    configuring.check(project.root, manifest, resolved=True)
     if project.manifest.when:
         # The sources in [when] tables that apply. Their settings are cached by now.
         sources = sources.for_host(host_settings(project, options, directory))

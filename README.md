@@ -229,6 +229,40 @@ uses = ["io"]              # by default, every library
 - In exported files, `BUILD_SHARED_LIBS` and Conan's `shared` option choose the kind of library
   only if all libraries are alike. Otherwise each keeps its own kind.
 
+### Configured files
+
+A header made from a template with CMake's `configure_file`, such as a version header, is
+declared in `[configure.files.NAME]`, with the values it uses in `[configure.values]`:
+
+```toml
+[configure.values]
+VERSION = "1.4.0"
+LOGGING = true                         # 1, for #cmakedefine01 or #if
+CONFIG_DIR = "~/.config/demo"
+
+[when.windows.configure.values]        # replaces values on some platforms
+CONFIG_DIR = "%APPDATA%/demo"
+
+[configure.files.version]
+input = "include/demo/version.h.in"    # the template, in the project
+output = "demo/version.h"              # #include "demo/version.h"
+into = "lib"                           # whose include directories have it: lib, bin, lib.NAME...
+substitute = "at"                      # @VAR@ only, the default; "all" for ${VAR} too;
+                                       # "none" to copy
+```
+
+- The output goes in the build tree, never the project, so Debug and Release builds each have
+  their own.
+- Every variable that a template uses must be in `[configure.values]`, even `PROJECT_NAME`: cxy
+  checks, since CMake would quietly write nothing. The values are local to the configuring, so
+  they change nothing else in the build.
+- A template must not be named like C++, such as `version.h`, since cxy would also compile,
+  format or lint it. `version.h.in` or `version.h.cmake` is fine.
+- Configured sources, and files configured only on some platforms, aren't supported yet.
+- For projects that configure a file twice, an entry can read another's output with
+  `from = "NAME"` instead of `input`. The first entry then has no `into`. This is for importing
+  such projects; one step is clearer.
+
 ## Dependencies
 
 ```sh
@@ -490,7 +524,10 @@ differently is a problem, and then `cxy.toml` is written only with `--force`:
   no headers in the project;
 - flags and libraries from somewhere other than Conan, such as CMake's `FindOpenMP`;
 - tool requirements other than CMake and Ninja, and options for packages that are not direct
-  dependencies.
+  dependencies;
+- headers included from the build tree, such as those that `configure_file` writes. Import
+  can't find the calls yet: declare them in [configure.files](#configured-files), with
+  `--force` the first time, and `cxy import --update` then finds the headers accounted for.
 
 Warnings are for what to check, such as a C++ standard that only comes from your Conan profile. A
 recipe or `CMakeLists.txt` can run any code, so only import projects that you trust.

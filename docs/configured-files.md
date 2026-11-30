@@ -1,6 +1,7 @@
 # Design: configured files
 
-Status: accepted, with the decisions below. Phase 1 is being implemented.
+Status: accepted, with the decisions below. Phase 1 is implemented, except mapping configured
+headers to their templates for isolated tests.
 
 ## Problem
 
@@ -208,7 +209,9 @@ into = "lib.core"
 comes before the targets. `[when]` values are already resolved:
 
 ```cmake
+# Configure the files that cxy.toml declares, with values local to this function.
 function(cxy_configure_files)
+  # cmake-lint: disable=C0103
   set(PROJECT_NAME "Demo")
   set(Demo_FULL_VERSION "1.4.9-r3")
   configure_file(
@@ -233,7 +236,7 @@ A program's directory goes on its object library, `PUBLIC`, and on the program, 
 
 **Export,** at the project root. It is the same, except for two things:
 
-- Inputs are relative to `CMAKE_CURRENT_SOURCE_DIR`, the project root.
+- Inputs are relative paths, which CMake resolves against the project root.
 - Values from `[when]` tables come in `if()` blocks after the unconditional ones, inside the
   function.
 
@@ -244,7 +247,7 @@ function(cxy_configure_files)
     set(CONFIG_DIR "%APPDATA%/demo")
   endif()
   configure_file(
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/demo/version.h.in"
+    "include/demo/version.h.in"
     "${CMAKE_CURRENT_BINARY_DIR}/configured/core_lib/demo/version.h"
     @ONLY
   )

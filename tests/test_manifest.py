@@ -348,3 +348,129 @@ def test_conditional_kind_and_sources():
 def test_conditional_kind_and_source_errors(extra, message):
     with pytest.raises(CxyError, match=message):
         parse(PACKAGE + extra)
+
+
+CONFIGURED = """
+[configure.values]
+PROJECT_NAME = "Demo"
+"Demo_FULL_VERSION" = "1.4.9-r3"
+LOGGING = true
+QUIET = false
+PORT = 8080
+[configure.files.version]
+from = "version-template"
+output = "demo/version.h"
+into = "lib"
+[configure.files.version-template]
+input = "cmake/version.h.in"
+output = "version.h"
+substitute = "all"
+escape-quotes = true
+"""
+
+
+def test_configured_files():
+    manifest = parse(PACKAGE + CONFIGURED)
+    assert manifest.configure_values == {
+        "PROJECT_NAME": "Demo",
+        "Demo_FULL_VERSION": "1.4.9-r3",
+        "LOGGING": "1",
+        "QUIET": "0",
+        "PORT": "8080",
+    }
+    # Each entry comes after the one it reads.
+    template, version = manifest.configured_files
+    assert (template.name, template.input, template.into) == (
+        "version-template",
+        "cmake/version.h.in",
+        None,
+    )
+    assert (template.substitute, template.escape_quotes) == ("all", True)
+    assert (version.after, version.into, version.substitute) == (
+        "version-template",
+        "lib.app",
+        "at",
+    )
+    named = parse(
+        PACKAGE + '[lib.core]\nsources = "core"\n[configure.files.v]\ninput = "v.h.in"\n'
+        'output = "v.h"\ninto = "lib.core"\n'
+    )
+    assert named.configured_files[0].into == "lib.core"
+
+
+def test_configured_values_under_conditions():
+    manifest = parse(
+        PACKAGE
+        + '[configure.values]\nDIR = "~/.demo"\n'
+        + '[when.windows.configure.values]\nDIR = "%APPDATA%"\n'
+        + '[configure.files.c]\ninput = "c.h.in"\noutput = "c.h"\ninto = "lib"\n'
+    )
+    assert manifest.resolve({"os": "Windows"}).configure_values == {"DIR": "%APPDATA%"}
+    assert manifest.resolve({"os": "Linux"}).configure_values == {"DIR": "~/.demo"}
+
+
+ENTRY = '[configure.files.c]\ninput = "c.h.in"\noutput = "c.h"\ninto = "lib"\n'
+
+
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [
+        ("[configure.files.c]\noutput = 'c.h'\ninto = 'lib'\n", "needs either input"),
+        (
+            "[configure.files.c]\ninput = 'c.h.in'\nfrom = 'd'\noutput = 'c.h'\ninto = 'lib'\n",
+            "needs either input",
+        ),
+        (
+            "[configure.files.c]\nfrom = 'd'\noutput = 'c.h'\ninto = 'lib'\n",
+            "there is no entry 'd'",
+        ),
+        (
+            "[configure.files.a]\nfrom = 'b'\noutput = 'a.h'\ninto = 'lib'\n"
+            "[configure.files.b]\nfrom = 'a'\noutput = 'b.h'\n",
+            "in a cycle: a -> b -> a",
+        ),
+        ("[configure.files.c]\ninput = 'c.h.in'\noutput = 'c.h'\n", "no entry reads it"),
+        (
+            ENTRY + "[configure.files.d]\ninput = 'd.h.in'\noutput = 'c.h'\ninto = 'lib'\n",
+            "both write c.h",
+        ),
+        (
+            "[configure.files.c]\ninput = 'c.cpp.in'\noutput = 'c.cpp'\ninto = 'lib'\n",
+            "not supported yet",
+        ),
+        ("[configure.files.c]\ninput = 'c.h'\noutput = 'd.h'\ninto = 'lib'\n", "name it c.h.in"),
+        (
+            "[configure.files.c]\ninput = 'c.h.in'\noutput = '../c.h'\ninto = 'lib'\n",
+            "inside the project",
+        ),
+        (
+            "[configure.files.c]\ninput = 'build/c.h.in'\noutput = 'c.h'\ninto = 'lib'\n",
+            "inside layout.build",
+        ),
+        (
+            "[configure.files.c]\ninput = 'c.h.in'\noutput = 'c.h'\ninto = 'lib.core'\n",
+            "no component lib.core",
+        ),
+        (
+            "[lib.core]\nsources = 'core'\n[configure.files.c]\ninput = 'c.h.in'\noutput = 'c.h'\n"
+            "into = 'lib'\n",
+            "use lib.NAME",
+        ),
+        (ENTRY.replace('into = "lib"', 'into = "lib"\nsubstitute = "some"'), "substitute must be"),
+        (ENTRY + "[configure.values]\nX = 1.5\n", "must be a string on one line"),
+        (ENTRY + "[configure.values]\n'a b' = 'x'\n", "invalid name"),
+        ("[when.windows.configure.files.c]\ninput = 'c.h.in'\n", "cannot depend on conditions"),
+        (
+            ENTRY + "[when.'build_type = \"Debug\"'.configure.values]\nX = 'y'\n",
+            "cannot depend on the build type",
+        ),
+        (
+            ENTRY
+            + "[when.windows.configure.values]\nX = 'a'\n[when.msvc.configure.values]\nX = 'b'\n",
+            "both can apply at once",
+        ),
+    ],
+)
+def test_configured_file_errors(extra, message):
+    with pytest.raises(CxyError, match=message.replace(".", r"\.").replace("(", r"\(")):
+        parse(PACKAGE + extra)

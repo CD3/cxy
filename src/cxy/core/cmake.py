@@ -5,7 +5,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from cxy.core import conan, conditions, frameworks
+from cxy.core import conan, conditions, configuring, frameworks
 from cxy.core.conan import CMakeInfo
 from cxy.core.conditions import Condition
 from cxy.core.errors import CxyError
@@ -114,6 +114,11 @@ def cmakelists(
             out.append("")
     out += _find_packages(manifest.dependencies, graph)
     out += _conditional_packages(manifest, graph, dev=False)
+    out += _configure_files(manifest, path)
+    configured = {
+        target: _binary(directory)
+        for target, directory in configuring.include_directories(manifest).items()
+    }
 
     # Static libraries that go into a shared one must be position-independent code.
     by_name = {found.component.name: found.component for found in libraries}
@@ -185,6 +190,8 @@ def cmakelists(
             out += _call("target_include_directories", [lib, "PUBLIC", include_dir])
             out += _call("target_include_directories", [lib, "PRIVATE", path(component.directory)])
             scope = "PUBLIC"
+            if lib in configured:
+                out += _call("target_include_directories", [lib, scope, configured[lib]])
         else:
             if may_be_shared(component):
                 where = key
@@ -207,6 +214,8 @@ def cmakelists(
             out += _call("add_library", [lib, "INTERFACE"])
             out += _call("target_include_directories", [lib, "INTERFACE", include_dir])
             scope = "INTERFACE"
+            if lib in configured:
+                out += _call("target_include_directories", [lib, scope, configured[lib]])
         out += _call("target_compile_features", [lib, scope, standard])
         out += _all_settings(
             lib,
@@ -230,6 +239,8 @@ def cmakelists(
             out += _call("add_library", [app, "OBJECT"], map(path, found.sources))
             out += _conditional_sources(found, app)
             out += _call("target_include_directories", [app, "PUBLIC", src_dir])
+            if exe in configured:
+                out += _call("target_include_directories", [app, "PUBLIC", configured[exe]])
             out += _call("target_compile_features", [app, "PUBLIC", standard])
             # Tests that link the objects see the same definitions, and need the same
             # libraries. The program's own link options are for it alone.
@@ -246,6 +257,8 @@ def cmakelists(
         out += _call("add_executable", [exe], [path(found.main)])
         if src_dir is not None:
             out += _call("target_include_directories", [exe, "PRIVATE", src_dir])
+        if exe in configured:
+            out += _call("target_include_directories", [exe, "PRIVATE", configured[exe]])
         out += _call("target_compile_features", [exe, "PRIVATE", standard])
         scopes = _Scopes("PRIVATE", "PRIVATE", "PRIVATE", "PRIVATE")
         if found.sources:
@@ -264,7 +277,7 @@ def cmakelists(
         for found in sources.components
         if found.component.directory is not None
     ]
-    search_dirs = list(map(path, manifest.include_directories))
+    search_dirs = [*map(path, manifest.include_directories), *configured.values()]
     # Isolated tests compile the components' sources themselves, so they need their settings.
     # Only managed builds have them, whose manifest has no conditions left.
     assert not (isolated and manifest.when)
@@ -335,6 +348,56 @@ def cmakelists(
             body += _link(target, "PRIVATE", [*test_links(program), *dependency_targets])
         out += ["if(BUILD_TESTING)", *(f"  {line}" if line else "" for line in body), "endif()"]
     return "\n".join(out).rstrip() + "\n"
+
+
+def _binary(relative: str) -> str:
+    """A path in the build tree."""
+    return '"${CMAKE_CURRENT_BINARY_DIR}/' + quote(relative)[1:]
+
+
+_SUBSTITUTE = {"at": ["@ONLY"], "all": [], "none": ["COPYONLY"]}
+
+
+def _configure_files(manifest: Manifest, path: Callable[[str], str]) -> list[str]:
+    """Configure the files that [configure.files] declares.
+
+    The values are set inside a function, so that they are local to it, and one named like
+    PROJECT_NAME or BUILD_SHARED_LIBS changes nothing else.
+    """
+    if not manifest.configured_files:
+        return []
+
+    def values(items: Mapping[str, str]) -> list[str]:
+        return [f"set({name} {quote(value)})" for name, value in items.items()]
+
+    # The templates name the variables.
+    body = ["# cmake-lint: disable=C0103", *values(manifest.configure_values)]
+    for conditional in manifest.when:
+        if conditional.values:
+            # Never on the build type, which the manifest rejects.
+            body += _when(conditional.condition, lambda _, v=conditional.values: values(v))
+    by_name = {entry.name: entry for entry in manifest.configured_files}
+    for entry in manifest.configured_files:
+        if entry.input is not None:
+            source = path(entry.input)
+        else:
+            assert entry.after is not None
+            source = _binary(configuring.output(manifest, by_name[entry.after]))
+        options = [
+            *_SUBSTITUTE[entry.substitute],
+            *(["ESCAPE_QUOTES"] if entry.escape_quotes else []),
+        ]
+        body += _call(
+            "configure_file", [], [source, _binary(configuring.output(manifest, entry)), *options]
+        )
+    return [
+        "# Configure the files that cxy.toml declares, with values local to this function.",
+        "function(cxy_configure_files)",
+        *(f"  {line}" for line in body),
+        "endfunction()",
+        "cxy_configure_files()",
+        "",
+    ]
 
 
 INSTALL_COMPONENT = "runtime"

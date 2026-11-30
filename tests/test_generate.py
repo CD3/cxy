@@ -560,3 +560,97 @@ def test_install_rules():
     assert "BUILD_SHARED_LIBS" in exported and "CMAKE_INSTALL_RPATH" in exported
     header_only = cmake.cmakelists(static, Sources.default(static, has_headers=True), {})
     assert "install(" not in header_only
+
+
+CONFIGURED = parse("""
+[package]
+name = "app"
+version = "1.0"
+[dev-dependencies]
+catch2 = "3.7.1"
+[configure.values]
+PROJECT_NAME = "Demo"
+PATTERN = "${HOME}"
+[when.windows.configure.values]
+DIR = "C:/"
+[configure.files.template]
+input = "cmake/version.h.in"
+output = "version.h"
+[configure.files.version]
+from = "template"
+output = "app/version.h"
+into = "lib"
+substitute = "all"
+escape-quotes = true
+[configure.files.main]
+input = "src/info.h.in"
+output = "info.h"
+into = "bin"
+substitute = "none"
+""")
+
+
+def test_configured_files():
+    sources = Sources.default(
+        CONFIGURED,
+        lib=("lib/a.cpp",),
+        app=("src/b.cpp",),
+        main="src/main.cpp",
+        unit_tests=("lib/a_test.cpp",),
+    )
+    programs = plan_programs(CONFIGURED, sources, lambda _: {"catch2"})
+    managed = cmake.cmakelists(
+        CONFIGURED.resolve({"os": "Linux"}),
+        sources,
+        {},
+        programs=programs,
+        root="..",
+        isolated={"lib/a_test.cpp": ["lib/a.cpp"]},
+    )
+    binary = "${CMAKE_CURRENT_BINARY_DIR}/configured"
+    # The values are local to a function, so PROJECT_NAME changes nothing else.
+    assert (
+        "function(cxy_configure_files)\n"
+        "  # cmake-lint: disable=C0103\n"
+        '  set(PROJECT_NAME "Demo")\n'
+        '  set(PATTERN "\\${HOME}")\n'
+        "  configure_file(\n"
+        '    "${ROOT_DIR}/cmake/version.h.in"\n'
+        f'    "{binary}/_steps/template/version.h"\n'
+        "    @ONLY\n"
+        "  )\n"
+        "  configure_file(\n"
+        f'    "{binary}/_steps/template/version.h"\n'
+        f'    "{binary}/app_lib/app/version.h"\n'
+        "    ESCAPE_QUOTES\n"
+        "  )\n"
+        "  configure_file(\n"
+        '    "${ROOT_DIR}/src/info.h.in"\n'
+        f'    "{binary}/app/info.h"\n'
+        "    COPYONLY\n"
+        "  )\n"
+        "endfunction()\n"
+        "cxy_configure_files()\n"
+    ) in managed
+    assert "set(DIR" not in managed
+    assert managed.index("cxy_configure_files()") < managed.index("add_library(app_lib")
+    assert f'target_include_directories(app_lib PUBLIC "{binary}/app_lib")' in managed
+    # Tests that link the program's objects see its configured headers too.
+    assert f'target_include_directories(app_app PUBLIC "{binary}/app")' in managed
+    assert f'target_include_directories(app PRIVATE "{binary}/app")' in managed
+    isolated = managed[managed.index("add_executable(app_lib_a_test_isolated") :]
+    assert f'"{binary}/app_lib"' in isolated and f'"{binary}/app"' in isolated
+
+    exported = cmake.cmakelists(CONFIGURED, sources, {}, programs=programs)
+    assert '    "cmake/version.h.in"\n' in exported
+    assert '  if(WIN32)\n    set(DIR "C:/")\n  endif()\n' in exported
+
+
+def test_configured_header_only_library():
+    manifest = parse(
+        '[package]\nname = "app"\nversion = "1.0"\n'
+        '[configure.files.c]\ninput = "c.h.in"\noutput = "c.h"\ninto = "lib"\n'
+    )
+    text = cmake.cmakelists(manifest, Sources.default(manifest, has_headers=True), {})
+    directory = '"${CMAKE_CURRENT_BINARY_DIR}/configured/app_lib"'
+    assert f"target_include_directories(app_lib INTERFACE {directory})" in text

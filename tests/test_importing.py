@@ -210,6 +210,34 @@ def test_program_with_another_main_file(tmp_path):
     assert (program.name, program.directory, program.main) == ("one", None, "tools/one.cpp")
 
 
+def test_configured_headers(tmp_path):
+    write(tmp_path, {"include/demo/a.hpp": "", "lib/a.cpp": "", "src/main.cpp": ""})
+    build = tmp_path / "build"
+    write(build, {"generated/demo/version.h": ""})
+    targets = [
+        Target(
+            "demo_lib",
+            "STATIC_LIBRARY",
+            sources=("lib/a.cpp",),
+            includes=("include",),
+            generated_includes=("generated",),
+        ),
+        Target("demo", "EXECUTABLE", "demo", ("src/main.cpp",), generated_includes=("generated",)),
+    ]
+    findings = Findings()
+    cmake = CMakeProject("Demo", "1.0", tuple(targets))
+    importing.propose(tmp_path, RECIPE, cmake, findings, build=build)
+    assert findings.problems == [
+        "demo_lib and demo include headers from generated in the build tree, which cxy does not "
+        "write; if configure_file writes them, declare them in [configure.files] in cxy.toml "
+        "and import with --update"
+    ]
+    # Once cxy.toml configures a file that is there, the directory is accounted for.
+    findings = Findings()
+    importing.propose(tmp_path, RECIPE, cmake, findings, build=build, configured=["demo/version.h"])
+    assert findings.problems == []
+
+
 def test_libraries_in_one_directory(tmp_path):
     write(tmp_path, {"lib/a.cpp": "", "lib/b.cpp": ""})
     findings = Findings()

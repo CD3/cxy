@@ -103,11 +103,42 @@ class Conditional:
     """Whether libraries are shared, by where they are in cxy.toml, such as lib.core."""
     sources: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     """Directories with more sources of components, by where they are in cxy.toml."""
+    values: Mapping[str, str] = field(default_factory=dict)
+    """Values for configured files, which replace those in [configure.values]."""
 
     @property
     def where(self) -> str:
         """Where it is in cxy.toml."""
         return f"when.{toml_key(self.text)}"
+
+
+_CONFIGURE_NAME = re.compile(r"[A-Za-z_0-9/.+-]+")
+"""What CMake allows between the @s of a reference in a configured file."""
+SUBSTITUTIONS = ("at", "all", "none")
+"""How configured files are substituted: @VAR@ only, ${VAR} too, or not at all."""
+
+
+@dataclass(frozen=True)
+class ConfiguredFile:
+    """A file that CMake configures from a template, from a [configure.files.NAME] table."""
+
+    name: str
+    output: str
+    """Its path in the build tree, as #include names it."""
+    input: str | None = None
+    """A template in the project, relative to the root, or None if ``after`` gives it."""
+    after: str | None = None
+    """The entry whose output is its input, from its ``from`` key."""
+    into: str | None = None
+    """Where the component whose include directories have it is described, such as lib.core, or
+    None for an intermediate, which another entry reads."""
+    substitute: str = "at"
+    escape_quotes: bool = False
+
+    @property
+    def where(self) -> str:
+        """Where it is in cxy.toml."""
+        return f"configure.files.{toml_key(self.name)}"
 
 
 class Kind(StrEnum):
@@ -192,6 +223,10 @@ class Manifest:
     """Those in [bin.NAME] tables, which replace the one that [layout] describes."""
     when: tuple[Conditional, ...] = ()
     """Settings that depend on the platform, compiler or build type."""
+    configure_values: Mapping[str, str] = field(default_factory=dict)
+    """The variables that configured files use, from [configure.values]."""
+    configured_files: tuple[ConfiguredFile, ...] = ()
+    """From [configure.files], with each entry after the one it reads."""
     declared: "Manifest | None" = field(default=None, compare=False, repr=False)
     """For a manifest whose conditions are resolved, the manifest as written."""
 
@@ -224,6 +259,7 @@ class Manifest:
                 ),
                 dependencies=(*manifest.dependencies, *conditional.dependencies),
                 dev_dependencies=(*manifest.dev_dependencies, *conditional.dev_dependencies),
+                configure_values={**manifest.configure_values, **conditional.values},
             )
         return manifest
 
@@ -312,6 +348,7 @@ def parse(text: str) -> Manifest:
             "lib",
             "bin",
             "when",
+            "configure",
         },
         "top level",
     )
@@ -360,6 +397,8 @@ def parse(text: str) -> Manifest:
         programs=programs,
         when=_conditionals(_table(data, "when"), name, layout, libraries, programs),
     )
+    values, files = _configure(_table(data, "configure"), manifest.components, manifest)
+    manifest = replace(manifest, configure_values=values, configured_files=files)
     _check_components(manifest.components)
     _check_conditional_dependencies(manifest)
     _check_conditional_components(manifest)
@@ -493,7 +532,15 @@ def _conditionals(
             raise CxyError(f"[{where}]: {error}") from error
         if not isinstance(value, dict):
             raise CxyError(f"{where} must be a table")
-        _known(value, {"build", "lib", "bin", "dependencies", "dev-dependencies"}, f"[{where}]")
+        _known(
+            value,
+            {"build", "lib", "bin", "dependencies", "dev-dependencies", "configure"},
+            f"[{where}]",
+        )
+        configure = _table(value, "configure", where)
+        if "files" in configure:
+            raise CxyError(f"{where}.configure.files: configured files cannot depend on conditions")
+        _known(configure, {"values"}, f"[{where}.configure]")
         shared: dict[str, bool] = {}
         sources: dict[str, tuple[str, ...]] = {}
         library, named_libraries = _conditional_components(
@@ -531,6 +578,10 @@ def _conditionals(
                 dev_dependencies=_dependencies(value, "dev-dependencies", where),
                 shared=shared,
                 sources=sources,
+                values=_configure_values(
+                    _table(configure, "values", f"{where}.configure"),
+                    f"{where}.configure.values",
+                ),
             )
         )
     return tuple(result)
@@ -572,6 +623,147 @@ def _check_conditional_components(manifest: Manifest) -> None:
                         "to compile it under either condition, combine them with any(...)"
                     )
                 claimed[directory] = (component, conditional)
+
+
+def _configure(
+    table: Mapping[str, Any], components: Sequence[Component], manifest: Manifest
+) -> tuple[dict[str, str], tuple[ConfiguredFile, ...]]:
+    """Read [configure]: the values, and the files in the order to configure them."""
+    _known(table, {"values", "files"}, "[configure]")
+    values = _configure_values(_table(table, "values", "configure"), "configure.values")
+    layout = manifest.layout
+    wheres = {c.where for c in components}
+    # The library and program that [layout] describes are lib and bin.
+    short = {
+        "lib": None if manifest.libraries else f"lib.{manifest.name}",
+        "bin": None if manifest.programs else f"bin.{manifest.name}",
+    }
+    entries: dict[str, ConfiguredFile] = {}
+    for name, value in _table(table, "files", "configure").items():
+        where = f"configure.files.{toml_key(name)}"
+        if not isinstance(value, dict):
+            raise CxyError(f"{where} must be a table")
+        if not _PACKAGE_NAME.fullmatch(name):
+            raise CxyError(
+                f"invalid name {where}: use lowercase letters, digits, '-' and '_', starting "
+                "with a letter"
+            )
+        _known(
+            value, {"input", "from", "output", "into", "substitute", "escape-quotes"}, f"[{where}]"
+        )
+        if ("input" in value) == ("from" in value):
+            raise CxyError(f"{where} needs either input, a template in the project, or from")
+        input_path = None
+        if "input" in value:
+            input_path = _inside(value["input"], f"{where}.input")
+            path = PurePosixPath(input_path)
+            if path.suffix in SOURCE_SUFFIXES | HEADER_SUFFIXES:
+                raise CxyError(
+                    f"{where}.input must not be named like C++, since cxy would also compile, "
+                    f"format or lint it; name it {path.name}.in"
+                )
+            if path.is_relative_to(layout.build):
+                raise CxyError(f"{where}.input cannot be inside layout.build")
+        output = _inside(value.get("output"), f"{where}.output")
+        if PurePosixPath(output).suffix in SOURCE_SUFFIXES:
+            raise CxyError(f"{where}.output: configured sources are not supported yet")
+        into = None
+        if "into" in value:
+            written = _string(value["into"], f"{where}.into")
+            into = short.get(written, written)
+            if into is None or into not in wheres:
+                hint = (
+                    f"; with [{written}.NAME] tables, use {written}.NAME"
+                    if written in short
+                    else ""
+                )
+                raise CxyError(f"{where}.into: there is no component {written}{hint}")
+        substitute = value.get("substitute", "at")
+        if substitute not in SUBSTITUTIONS:
+            raise CxyError(
+                f"{where}.substitute must be one of {', '.join(map(repr, SUBSTITUTIONS))}"
+            )
+        entries[name] = ConfiguredFile(
+            name,
+            output,
+            input=input_path,
+            after=_string(value["from"], f"{where}.from") if "from" in value else None,
+            into=into,
+            substitute=substitute,
+            escape_quotes=_boolean(value.get("escape-quotes", False), f"{where}.escape-quotes"),
+        )
+    read = {entry.after for entry in entries.values()}
+    written: dict[tuple[str, str], str] = {}
+    for entry in entries.values():
+        if entry.after is not None and entry.after not in entries:
+            raise CxyError(f"{entry.where}.from: there is no entry {entry.after!r}")
+        if entry.into is None and entry.name not in read:
+            raise CxyError(
+                f"{entry.where} has no into, so it is an intermediate, but no entry reads it "
+                "with from"
+            )
+        if entry.into is not None:
+            key = (entry.into, entry.output)
+            if key in written:
+                raise CxyError(
+                    f"{written[key]} and {entry.where} both write {entry.output} into {entry.into}"
+                )
+            written[key] = entry.where
+    ordered: list[ConfiguredFile] = []
+
+    def visit(entry: ConfiguredFile, path: tuple[str, ...]) -> None:
+        if entry in ordered:
+            return
+        if entry.name in path:
+            cycle = " -> ".join((*path[path.index(entry.name) :], entry.name))
+            raise CxyError(f"configured files cannot read each other in a cycle: {cycle}")
+        if entry.after is not None:
+            visit(entries[entry.after], (*path, entry.name))
+        ordered.append(entry)
+
+    for entry in entries.values():
+        visit(entry, ())
+    for index, conditional in enumerate(manifest.when):
+        if not conditional.values:
+            continue
+        where = f"{conditional.where}.configure.values"
+        if conditions.needs_generator_expression(conditional.condition):
+            raise CxyError(
+                f"{where}: values cannot depend on the build type, since files are configured "
+                "before the build type is known"
+            )
+        for other in manifest.when[:index]:
+            for key, text in conditional.values.items():
+                if other.values.get(key, text) != text and conditions.can_both_hold(
+                    other.condition, conditional.condition
+                ):
+                    raise CxyError(
+                        f"{where}.{toml_key(key)} and {other.where}.configure.values."
+                        f"{toml_key(key)} differ, and both can apply at once"
+                    )
+    return values, tuple(ordered)
+
+
+def _configure_values(table: Mapping[str, Any], where: str) -> dict[str, str]:
+    """Read values for configured files, as CMake will see them."""
+    values = {}
+    for name, value in table.items():
+        if not _CONFIGURE_NAME.fullmatch(name):
+            raise CxyError(
+                f"invalid name {where}.{toml_key(name)}: use letters, digits and _ / . + -"
+            )
+        if isinstance(value, bool):
+            values[name] = "1" if value else "0"
+        elif isinstance(value, int):
+            values[name] = str(value)
+        elif isinstance(value, str) and "\n" not in value and "\r" not in value:
+            values[name] = value
+        else:
+            raise CxyError(
+                f"{where}.{toml_key(name)} must be a string on one line, an integer, or true "
+                "or false"
+            )
+    return values
 
 
 def _check_conditional_dependencies(manifest: Manifest) -> None:

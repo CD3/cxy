@@ -197,6 +197,9 @@ class Target:
     languages: frozenset[str] = frozenset({"CXX"})
     includes: tuple[str, ...] = ()
     """Project directories searched for headers, relative to the project root."""
+    generated_includes: tuple[str, ...] = ()
+    """Directories in the build tree searched for headers, such as configured ones, relative to
+    it."""
 
     definitions: tuple[str, ...] = ()
     """Preprocessor definitions set by the project, not by its dependencies."""
@@ -338,7 +341,22 @@ def import_project(
     cmake = read_cmake(
         directory / "cmake", root, toolchain.read_text(encoding="utf-8"), [directory]
     )
-    text = propose(root, recipe, cmake, findings, conan_provides(graph))
+    configured: list[str] = []
+    if update:
+        try:
+            yours = manifests.parse(target.read_text(encoding="utf-8"))
+            configured = [e.output for e in yours.configured_files if e.into is not None]
+        except (OSError, CxyError, ValueError):
+            pass
+    text = propose(
+        root,
+        recipe,
+        cmake,
+        findings,
+        conan_provides(graph),
+        build=directory / "cmake",
+        configured=configured,
+    )
     record = imported.Record.of(root, text, [recipe_path.name, *cmake.inputs], configuration)
 
     for problem in findings.problems:
@@ -731,7 +749,9 @@ def read_cmake(
         data = _json(reply / summary["jsonFile"])
         if data["type"] == "UTILITY" or data.get("isGeneratorProvided"):
             continue
-        target = _target(data, project_path, lambda text: _built(text, build))
+        target = _target(
+            data, project_path, lambda text: _built(text, build), lambda text: _below(text, build)
+        )
         links = (names[d["id"]] for d in data.get("dependencies", []) if d.get("id") in names)
         targets.append(replace(target, links=tuple(links)))
     listing = build / _TARGETS_FILE
@@ -778,7 +798,14 @@ def _built(text: str, build: Path) -> bool:
     return not path.is_absolute() or path.resolve().is_relative_to(build.resolve())
 
 
-def _target(data: Mapping[str, Any], project_path: Any, built: Any) -> Target:
+def _below(text: str, build: Path) -> str | None:
+    """A path relative to the build tree, if it is in it."""
+    path = Path(text).resolve()
+    build = build.resolve()
+    return path.relative_to(build).as_posix() if path.is_relative_to(build) else None
+
+
+def _target(data: Mapping[str, Any], project_path: Any, built: Any, below: Any) -> Target:
     graph = data.get("backtraceGraph") or {"nodes": [], "commands": [], "files": []}
 
     def origin(index: int | None) -> tuple[str | None, str | None]:
@@ -805,6 +832,7 @@ def _target(data: Mapping[str, Any], project_path: Any, built: Any) -> Target:
 
     groups = data.get("compileGroups", [])
     includes: dict[str, None] = {}
+    generated: dict[str, None] = {}
     definitions: dict[str, None] = {}
     flags: dict[str, None] = {}
     link_flags: dict[str, None] = {}
@@ -816,6 +844,8 @@ def _target(data: Mapping[str, Any], project_path: Any, built: Any) -> Target:
             relative = None if include.get("isSystem") else project_path(include["path"])
             if relative is not None:
                 includes[relative] = None
+            elif not include.get("isSystem") and (inside := below(include["path"])) is not None:
+                generated[inside] = None
         for definition in group.get("defines", []):
             if own(definition.get("backtrace"), _DEFINITION_COMMANDS):
                 definitions[definition["define"]] = None
@@ -851,6 +881,7 @@ def _target(data: Mapping[str, Any], project_path: Any, built: Any) -> Target:
         foreign=tuple(foreign),
         languages=frozenset(group.get("language", "") for group in groups),
         includes=tuple(includes),
+        generated_includes=tuple(generated),
         definitions=tuple(definitions),
         flags=tuple(flags),
         link_flags=tuple(link_flags),
@@ -1003,8 +1034,15 @@ def propose(
     cmake: CMakeProject,
     findings: Findings,
     provided: Provided | None = None,
+    *,
+    build: Path | None = None,
+    configured: Sequence[str] = (),
 ) -> str:
-    """Return the text of a cxy.toml that builds what the CMake project builds."""
+    """Return the text of a cxy.toml that builds what the CMake project builds.
+
+    ``build`` is the CMake build tree, and ``configured`` the outputs that the cxy.toml being
+    updated configures. A target that searches the build tree for headers needs one there.
+    """
     name = _package_name(recipe.name or cmake.name)
     version = recipe.version or cmake.version
     if version is None:
@@ -1025,6 +1063,20 @@ def propose(
         if "C" in target.languages:
             findings.problems.append(f"{target.name} compiles C, which cxy cannot build yet")
         targets.append(target)
+    searching: dict[str, list[str]] = {}
+    for target in targets:
+        for directory in target.generated_includes:
+            searching.setdefault(directory, []).append(target.name)
+    for directory, names in searching.items():
+        if build is not None and any((build / directory / o).is_file() for o in configured):
+            continue
+        who = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+        verb = "includes" if len(names) == 1 else "include"
+        findings.problems.append(
+            f"{who} {verb} headers from {directory} in the build tree, which cxy does not "
+            "write; if configure_file writes them, declare them in [configure.files] in "
+            f"{manifests.FILENAME} and import with --update"
+        )
 
     for target in targets:
         if target.unreadable:
