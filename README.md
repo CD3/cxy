@@ -529,9 +529,13 @@ differently is a problem, and then `cxy.toml` is written only with `--force`:
   a custom command, and `configure_file` calls that cxy can't describe: one that writes into
   the source tree, or two that see different values for a variable.
 
+If cxy can't describe the project in a `cxy.toml` at all, `--force` still writes what it has, for
+you to fix by hand, and `--dry-run` prints it.
+
 `configure_file` calls become [configured files](#configured-files), with the values that their
 templates use where they are called. Import records them as CMake makes them, so it reads no
-CMake code. Calls whose output nothing includes are left out, with a warning.
+CMake code. Calls whose output nothing includes are left out, with a warning. A call that
+configures its own output again, in place, makes the first call's output an intermediate step.
 
 Warnings are for what to check, such as a C++ standard that only comes from your Conan profile. A
 recipe or `CMakeLists.txt` can run any code, so only import projects that you trust.

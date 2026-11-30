@@ -21,7 +21,7 @@ import tomlkit
 from cxy.core import closure, configuring, genex, imported, merging, pipeline, testing, tools
 from cxy.core import manifest as manifests
 from cxy.core.errors import CxyError
-from cxy.core.manifest import STANDARDS, Kind, Layout, Manifest, OptionValue
+from cxy.core.manifest import STANDARDS, ConfiguredFile, Kind, Layout, Manifest, OptionValue
 from cxy.core.pipeline import BuildOptions
 from cxy.core.project import Project, Sources
 
@@ -444,9 +444,11 @@ def import_project(
     try:
         manifests.parse(text)
     except CxyError as error:
-        raise CxyError(
-            f"cxy cannot describe this project, so {manifests.FILENAME} was not written: {error}"
-        ) from error
+        if not force:
+            raise CxyError(
+                f"cxy cannot describe this project, so {manifests.FILENAME} was not written: "
+                f"{error}; use --force to write it anyway and fix it by hand"
+            ) from error
     if findings.problems and not force:
         problems = tools.count(len(findings.problems), "problem")
         raise CxyError(
@@ -1477,6 +1479,8 @@ def _carry_configured(
             outputs.append(output.resolve())
         read = {Path(call.input).resolve() for call in cmake.configured}
         written: dict[Path, str] = {}
+        # What each call wrote, as performed here: a later call may have overwritten the file.
+        texts: dict[Path, str] = {}
         for call, output in zip(cmake.configured, outputs, strict=True):
             source = Path(call.input).resolve()
             entry: dict[str, Any] = {}
@@ -1535,7 +1539,10 @@ def _carry_configured(
                     f"cxy configures {what} with the template's own line endings, not "
                     "NEWLINE_STYLE's"
                 )
-            text = source.read_text(encoding="utf-8", errors="replace")
+            if source in texts:
+                text = texts[source]
+            else:
+                text = source.read_text(encoding="utf-8", errors="replace")
             for variable in configuring.references(text, entry.get("substitute", "at")):
                 value = call.values.get(variable)
                 if value is None:
@@ -1557,12 +1564,26 @@ def _carry_configured(
                 elif variable not in values:
                     values[variable] = value
                     set_by[variable] = what
+            texts[output] = configuring.perform(
+                ConfiguredFile(
+                    "",
+                    "",
+                    substitute=entry.get("substitute", "at"),
+                    escape_quotes=entry.get("escape-quotes", False),
+                ),
+                text,
+                {k: v for k, v in call.values.items() if v is not None},
+            )
+            if output in written:
+                # A later call overwrites the file, as one configuring a file in place does,
+                # so what the earlier call wrote is only a step towards it.
+                step = _make_step(files, written[output], below.name)
+                if entry.get("from") == written[output]:
+                    entry["from"] = step
             base = _package_name(PurePosixPath(entry["output"]).name.split(".")[0])
             if "into" not in entry:
                 base = f"{base}-step"
-            name, number = base, 2
-            while name in files:
-                name, number = f"{base}-{number}", number + 1
+            name = _unused(files, base)
             files[name] = entry
             written[output] = name
         # Intermediates that no entry reads any more, since what read them was left out.
@@ -1595,6 +1616,31 @@ def _carry_configured(
         entries[name] = entry
     configure["files"] = entries
     document["configure"] = configure
+
+
+def _unused(files: Mapping[str, Any], base: str) -> str:
+    name, number = base, 2
+    while name in files:
+        name, number = f"{base}-{number}", number + 1
+    return name
+
+
+def _make_step(files: dict[str, dict[str, Any]], name: str, output: str) -> str:
+    """Turn an entry into an intermediate, renamed with -step, that later entries read from,
+    and return its name."""
+    if "into" not in files[name]:
+        return name
+    step = _unused(files, f"{name}-step")
+    entry = files[name]
+    del entry["into"]
+    entry["output"] = output
+    renamed = {(step if n == name else n): e for n, e in files.items()}
+    files.clear()
+    files.update(renamed)
+    for other in files.values():
+        if other.get("from") == name:
+            other["from"] = step
+    return step
 
 
 def _main_by_name(program: Target) -> list[str]:

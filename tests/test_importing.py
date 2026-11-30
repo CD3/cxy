@@ -343,6 +343,52 @@ def test_configure_file_calls(tmp_path):
     )
 
 
+def test_configure_file_in_place(tmp_path):
+    write(tmp_path, {"include/demo/a.hpp": "", "lib/a.cpp": "", "cmake/version.h.in": ""})
+    (tmp_path / "cmake/version.h.in").write_text('"@@PROJECT_NAME@_FULL_VERSION@"\n')
+    build = tmp_path / "build"
+    # The file on disk is what the second call wrote, not what it read.
+    write(build, {"gen/demo/version.h": '"1.4.9-r3"\n'})
+    header = build / "gen/demo/version.h"
+    calls = (
+        ConfigureCall(
+            str(tmp_path / "cmake/version.h.in"), str(header), ("@ONLY",), {"PROJECT_NAME": "Demo"}
+        ),
+        ConfigureCall(str(header), str(header), ("@ONLY",), {"Demo_FULL_VERSION": "1.4.9-r3"}),
+    )
+    targets = (
+        Target(
+            "demo",
+            "STATIC_LIBRARY",
+            sources=("lib/a.cpp",),
+            includes=("include",),
+            generated_includes=("gen",),
+        ),
+    )
+    findings = Findings()
+    cmake = CMakeProject("Demo", "1.0", targets, configured=calls)
+    text = importing.propose(tmp_path, RECIPE, cmake, findings, build=build)
+    assert findings.problems == []
+    manifest = manifests.parse(text)
+    assert manifest.configure_values == {
+        "PROJECT_NAME": "Demo",
+        "Demo_FULL_VERSION": "1.4.9-r3",
+    }
+    step, version = manifest.configured_files
+    assert (step.name, step.input, step.output, step.into) == (
+        "version-step",
+        "cmake/version.h.in",
+        "version.h",
+        None,
+    )
+    assert (version.name, version.after, version.output, version.into) == (
+        "version",
+        "version-step",
+        "demo/version.h",
+        "lib.demo",
+    )
+
+
 def test_configure_file_outside_the_build_tree(tmp_path):
     write(tmp_path, {"lib/a.cpp": "", "a.h.in": ""})
     calls = (ConfigureCall(str(tmp_path / "a.h.in"), str(tmp_path / "lib/a.h"), ("@ONLY",)),)

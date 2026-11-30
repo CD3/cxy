@@ -35,7 +35,8 @@ def import_(
     dry_run
         Print the cxy.toml instead of writing it; with --update, the changes and conflicts.
     force
-        Write cxy.toml even if cxy would build the project differently.
+        Write cxy.toml even if cxy would build the project differently or can't describe it,
+        so that you can fix it by hand.
     any_configuration
         With --update, merge even if the last import was on another system or compiler, so
         that what the project does only on one of them looks like a change.
