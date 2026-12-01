@@ -9,7 +9,7 @@ source = "https://github.com/OWNER/demo.git"
 ref = "v2.0.3"
 ```
 
-A test clones the project, puts it back to its ref, and runs `cxy import` and `cxy build` in it,
+A test clones the project, puts it and its submodules back to its ref, and runs `cxy import` and `cxy build` in it,
 and `cxy test` if `test = true`. It passes if they all succeed with no change to the project.
 
 ```sh

@@ -141,6 +141,10 @@ def reset(project: Project, commit: str) -> None:
     clone = clone_dir(project)
     git("checkout", "--quiet", "--force", "--detach", commit, cwd=clone)
     git("clean", "--quiet", "-ffdx", cwd=clone)
+    # Submodules at the commits that the project records, with their URLs relative to its own.
+    git("submodule", "--quiet", "sync", "--recursive", cwd=clone)
+    git("submodule", "--quiet", "update", "--init", "--recursive", "--force", cwd=clone)
+    git("submodule", "--quiet", "foreach", "--recursive", "git clean -ffdx", cwd=clone)
 
 
 def cxy() -> list[str]:
