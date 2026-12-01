@@ -1,0 +1,301 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 04213c2..4079a58 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -22,17 +22,19 @@ include(cmake/conan.cmake)
+ 
+ # Package finders
+ find_package(BoostUnitDefinitions REQUIRED)
++find_package(fmt REQUIRED)
+ 
+ add_library(LaserSafetyCalc_deps INTERFACE)
+ target_link_libraries(LaserSafetyCalc_deps INTERFACE BoostUnitDefinitions::BoostUnitDefinitions)
++target_link_libraries(LaserSafetyCalc_deps INTERFACE fmt::fmt)
+ 
+ # LIB
+-add_library(LaserSafetyCalc_lib ${CMAKE_SOURCE_DIR}/lib/LSC/utils.cpp)
++add_library(LaserSafetyCalc_lib INTERFACE)
+ set_target_properties(LaserSafetyCalc_lib PROPERTIES OUTPUT_NAME "LaserSafetyCalc")
+ 
+-target_include_directories(LaserSafetyCalc_lib PUBLIC ${CMAKE_SOURCE_DIR}/include)
++target_include_directories(LaserSafetyCalc_lib INTERFACE ${CMAKE_SOURCE_DIR}/include)
+ 
+-target_link_libraries(LaserSafetyCalc_lib PUBLIC LaserSafetyCalc_deps)
++target_link_libraries(LaserSafetyCalc_lib INTERFACE LaserSafetyCalc_deps)
+ 
+ # BIN
+ add_executable(LaserSafetyCalc ${CMAKE_SOURCE_DIR}/src/main.cpp)
+@@ -51,65 +53,89 @@ target_link_libraries(LaserSafetyCalc_dev_deps INTERFACE LaserSafetyCalc_deps)
+ # Tests
+ find_package(GTest REQUIRED)
+ 
+-add_executable(LSC_Standards_Z136_1_2022_Table7c_test ${CMAKE_SOURCE_DIR}/lib/LSC/Standards/Z136_1/2022/Table7c_test.cpp)
+-target_link_libraries(LSC_Standards_Z136_1_2022_Table7c_test PRIVATE GTest::gtest_main)
+-target_link_libraries(LSC_Standards_Z136_1_2022_Table7c_test PRIVATE LaserSafetyCalc_lib)
+-target_link_libraries(LSC_Standards_Z136_1_2022_Table7c_test PRIVATE LaserSafetyCalc_dev_deps)
+-add_test(LSC_Standards_Z136_1_2022_Table7c_test LSC_Standards_Z136_1_2022_Table7c_test)
+-
+-add_executable(LSC_Standards_Z136_1_2022_Table8a_C_A_test ${CMAKE_SOURCE_DIR}/lib/LSC/Standards/Z136_1/2022/Table8a/C_A_test.cpp)
+-target_link_libraries(LSC_Standards_Z136_1_2022_Table8a_C_A_test PRIVATE GTest::gtest_main)
+-target_link_libraries(LSC_Standards_Z136_1_2022_Table8a_C_A_test PRIVATE LaserSafetyCalc_lib)
+-target_link_libraries(LSC_Standards_Z136_1_2022_Table8a_C_A_test PRIVATE LaserSafetyCalc_dev_deps)
+-add_test(LSC_Standards_Z136_1_2022_Table8a_C_A_test LSC_Standards_Z136_1_2022_Table8a_C_A_test)
+-
+-add_executable(LSC_Standards_Z136_1_2022_Table8a_C_B_test ${CMAKE_SOURCE_DIR}/lib/LSC/Standards/Z136_1/2022/Table8a/C_B_test.cpp)
+-target_link_libraries(LSC_Standards_Z136_1_2022_Table8a_C_B_test PRIVATE GTest::gtest_main)
+-target_link_libraries(LSC_Standards_Z136_1_2022_Table8a_C_B_test PRIVATE LaserSafetyCalc_lib)
+-target_link_libraries(LSC_Standards_Z136_1_2022_Table8a_C_B_test PRIVATE LaserSafetyCalc_dev_deps)
+-add_test(LSC_Standards_Z136_1_2022_Table8a_C_B_test LSC_Standards_Z136_1_2022_Table8a_C_B_test)
+-
+-add_executable(LSC_Standards_Z136_1_2022_Table8a_C_C_test ${CMAKE_SOURCE_DIR}/lib/LSC/Standards/Z136_1/2022/Table8a/C_C_test.cpp)
+-target_link_libraries(LSC_Standards_Z136_1_2022_Table8a_C_C_test PRIVATE GTest::gtest_main)
+-target_link_libraries(LSC_Standards_Z136_1_2022_Table8a_C_C_test PRIVATE LaserSafetyCalc_lib)
+-target_link_libraries(LSC_Standards_Z136_1_2022_Table8a_C_C_test PRIVATE LaserSafetyCalc_dev_deps)
+-add_test(LSC_Standards_Z136_1_2022_Table8a_C_C_test LSC_Standards_Z136_1_2022_Table8a_C_C_test)
+-
+-add_executable(LSC_Standards_Z136_1_2022_Table8a_K_lambda_test ${CMAKE_SOURCE_DIR}/lib/LSC/Standards/Z136_1/2022/Table8a/K_lambda_test.cpp)
+-target_link_libraries(LSC_Standards_Z136_1_2022_Table8a_K_lambda_test PRIVATE GTest::gtest_main)
+-target_link_libraries(LSC_Standards_Z136_1_2022_Table8a_K_lambda_test PRIVATE LaserSafetyCalc_lib)
+-target_link_libraries(LSC_Standards_Z136_1_2022_Table8a_K_lambda_test PRIVATE LaserSafetyCalc_dev_deps)
+-add_test(LSC_Standards_Z136_1_2022_Table8a_K_lambda_test LSC_Standards_Z136_1_2022_Table8a_K_lambda_test)
+-
+-add_executable(LSC_Standards_Z136_1_2022_Table8a_T_1_test ${CMAKE_SOURCE_DIR}/lib/LSC/Standards/Z136_1/2022/Table8a/T_1_test.cpp)
+-target_link_libraries(LSC_Standards_Z136_1_2022_Table8a_T_1_test PRIVATE GTest::gtest_main)
+-target_link_libraries(LSC_Standards_Z136_1_2022_Table8a_T_1_test PRIVATE LaserSafetyCalc_lib)
+-target_link_libraries(LSC_Standards_Z136_1_2022_Table8a_T_1_test PRIVATE LaserSafetyCalc_dev_deps)
+-add_test(LSC_Standards_Z136_1_2022_Table8a_T_1_test LSC_Standards_Z136_1_2022_Table8a_T_1_test)
+-
+-add_executable(LSC_Standards_Z136_1_2022_Table8b_alpha_max_test ${CMAKE_SOURCE_DIR}/lib/LSC/Standards/Z136_1/2022/Table8b/alpha_max_test.cpp)
+-target_link_libraries(LSC_Standards_Z136_1_2022_Table8b_alpha_max_test PRIVATE GTest::gtest_main)
+-target_link_libraries(LSC_Standards_Z136_1_2022_Table8b_alpha_max_test PRIVATE LaserSafetyCalc_lib)
+-target_link_libraries(LSC_Standards_Z136_1_2022_Table8b_alpha_max_test PRIVATE LaserSafetyCalc_dev_deps)
+-add_test(LSC_Standards_Z136_1_2022_Table8b_alpha_max_test LSC_Standards_Z136_1_2022_Table8b_alpha_max_test)
+-
+-add_executable(LSC_Standards_Z136_1_2022_Table8b_alpha_min_test ${CMAKE_SOURCE_DIR}/lib/LSC/Standards/Z136_1/2022/Table8b/alpha_min_test.cpp)
+-target_link_libraries(LSC_Standards_Z136_1_2022_Table8b_alpha_min_test PRIVATE GTest::gtest_main)
+-target_link_libraries(LSC_Standards_Z136_1_2022_Table8b_alpha_min_test PRIVATE LaserSafetyCalc_lib)
+-target_link_libraries(LSC_Standards_Z136_1_2022_Table8b_alpha_min_test PRIVATE LaserSafetyCalc_dev_deps)
+-add_test(LSC_Standards_Z136_1_2022_Table8b_alpha_min_test LSC_Standards_Z136_1_2022_Table8b_alpha_min_test)
+-
+-add_executable(LSC_Standards_Z136_1_2022_types_test ${CMAKE_SOURCE_DIR}/lib/LSC/Standards/Z136_1/2022/types_test.cpp)
+-target_link_libraries(LSC_Standards_Z136_1_2022_types_test PRIVATE GTest::gtest_main)
+-target_link_libraries(LSC_Standards_Z136_1_2022_types_test PRIVATE LaserSafetyCalc_lib)
+-target_link_libraries(LSC_Standards_Z136_1_2022_types_test PRIVATE LaserSafetyCalc_dev_deps)
+-add_test(LSC_Standards_Z136_1_2022_types_test LSC_Standards_Z136_1_2022_types_test)
+-
+-add_executable(LSC_units_test ${CMAKE_SOURCE_DIR}/lib/LSC/units_test.cpp)
+-target_link_libraries(LSC_units_test PRIVATE GTest::gtest_main)
+-target_link_libraries(LSC_units_test PRIVATE LaserSafetyCalc_lib)
+-target_link_libraries(LSC_units_test PRIVATE LaserSafetyCalc_dev_deps)
+-add_test(LSC_units_test LSC_units_test)
++add_executable(Standards_Z136_1_2022_Table10a_LimitingApertureDiameter_test_test ${CMAKE_SOURCE_DIR}/tests/Standards/Z136_1/2022/Table10a/LimitingApertureDiameter_test.cpp)
++target_link_libraries(Standards_Z136_1_2022_Table10a_LimitingApertureDiameter_test_test PRIVATE GTest::gtest_main)
++target_link_libraries(Standards_Z136_1_2022_Table10a_LimitingApertureDiameter_test_test PRIVATE LaserSafetyCalc_lib)
++target_link_libraries(Standards_Z136_1_2022_Table10a_LimitingApertureDiameter_test_test PRIVATE LaserSafetyCalc_dev_deps)
++add_test(Standards_Z136_1_2022_Table10a_LimitingApertureDiameter_test_test Standards_Z136_1_2022_Table10a_LimitingApertureDiameter_test_test)
++
++add_executable(Standards_Z136_1_2022_Table7b_test_test ${CMAKE_SOURCE_DIR}/tests/Standards/Z136_1/2022/Table7b_test.cpp)
++target_link_libraries(Standards_Z136_1_2022_Table7b_test_test PRIVATE GTest::gtest_main)
++target_link_libraries(Standards_Z136_1_2022_Table7b_test_test PRIVATE LaserSafetyCalc_lib)
++target_link_libraries(Standards_Z136_1_2022_Table7b_test_test PRIVATE LaserSafetyCalc_dev_deps)
++add_test(Standards_Z136_1_2022_Table7b_test_test Standards_Z136_1_2022_Table7b_test_test)
++
++add_executable(Standards_Z136_1_2022_Table7c_test_test ${CMAKE_SOURCE_DIR}/tests/Standards/Z136_1/2022/Table7c_test.cpp)
++target_link_libraries(Standards_Z136_1_2022_Table7c_test_test PRIVATE GTest::gtest_main)
++target_link_libraries(Standards_Z136_1_2022_Table7c_test_test PRIVATE LaserSafetyCalc_lib)
++target_link_libraries(Standards_Z136_1_2022_Table7c_test_test PRIVATE LaserSafetyCalc_dev_deps)
++add_test(Standards_Z136_1_2022_Table7c_test_test Standards_Z136_1_2022_Table7c_test_test)
++
++add_executable(Standards_Z136_1_2022_Table7f_test_test ${CMAKE_SOURCE_DIR}/tests/Standards/Z136_1/2022/Table7f_test.cpp)
++target_link_libraries(Standards_Z136_1_2022_Table7f_test_test PRIVATE GTest::gtest_main)
++target_link_libraries(Standards_Z136_1_2022_Table7f_test_test PRIVATE LaserSafetyCalc_lib)
++target_link_libraries(Standards_Z136_1_2022_Table7f_test_test PRIVATE LaserSafetyCalc_dev_deps)
++add_test(Standards_Z136_1_2022_Table7f_test_test Standards_Z136_1_2022_Table7f_test_test)
++
++add_executable(Standards_Z136_1_2022_Table8a_C_A_test_test ${CMAKE_SOURCE_DIR}/tests/Standards/Z136_1/2022/Table8a/C_A_test.cpp)
++target_link_libraries(Standards_Z136_1_2022_Table8a_C_A_test_test PRIVATE GTest::gtest_main)
++target_link_libraries(Standards_Z136_1_2022_Table8a_C_A_test_test PRIVATE LaserSafetyCalc_lib)
++target_link_libraries(Standards_Z136_1_2022_Table8a_C_A_test_test PRIVATE LaserSafetyCalc_dev_deps)
++add_test(Standards_Z136_1_2022_Table8a_C_A_test_test Standards_Z136_1_2022_Table8a_C_A_test_test)
++
++add_executable(Standards_Z136_1_2022_Table8a_C_B_test_test ${CMAKE_SOURCE_DIR}/tests/Standards/Z136_1/2022/Table8a/C_B_test.cpp)
++target_link_libraries(Standards_Z136_1_2022_Table8a_C_B_test_test PRIVATE GTest::gtest_main)
++target_link_libraries(Standards_Z136_1_2022_Table8a_C_B_test_test PRIVATE LaserSafetyCalc_lib)
++target_link_libraries(Standards_Z136_1_2022_Table8a_C_B_test_test PRIVATE LaserSafetyCalc_dev_deps)
++add_test(Standards_Z136_1_2022_Table8a_C_B_test_test Standards_Z136_1_2022_Table8a_C_B_test_test)
++
++add_executable(Standards_Z136_1_2022_Table8a_C_C_test_test ${CMAKE_SOURCE_DIR}/tests/Standards/Z136_1/2022/Table8a/C_C_test.cpp)
++target_link_libraries(Standards_Z136_1_2022_Table8a_C_C_test_test PRIVATE GTest::gtest_main)
++target_link_libraries(Standards_Z136_1_2022_Table8a_C_C_test_test PRIVATE LaserSafetyCalc_lib)
++target_link_libraries(Standards_Z136_1_2022_Table8a_C_C_test_test PRIVATE LaserSafetyCalc_dev_deps)
++add_test(Standards_Z136_1_2022_Table8a_C_C_test_test Standards_Z136_1_2022_Table8a_C_C_test_test)
++
++add_executable(Standards_Z136_1_2022_Table8a_K_lambda_test_test ${CMAKE_SOURCE_DIR}/tests/Standards/Z136_1/2022/Table8a/K_lambda_test.cpp)
++target_link_libraries(Standards_Z136_1_2022_Table8a_K_lambda_test_test PRIVATE GTest::gtest_main)
++target_link_libraries(Standards_Z136_1_2022_Table8a_K_lambda_test_test PRIVATE LaserSafetyCalc_lib)
++target_link_libraries(Standards_Z136_1_2022_Table8a_K_lambda_test_test PRIVATE LaserSafetyCalc_dev_deps)
++add_test(Standards_Z136_1_2022_Table8a_K_lambda_test_test Standards_Z136_1_2022_Table8a_K_lambda_test_test)
++
++add_executable(Standards_Z136_1_2022_Table8a_T_1_test_test ${CMAKE_SOURCE_DIR}/tests/Standards/Z136_1/2022/Table8a/T_1_test.cpp)
++target_link_libraries(Standards_Z136_1_2022_Table8a_T_1_test_test PRIVATE GTest::gtest_main)
++target_link_libraries(Standards_Z136_1_2022_Table8a_T_1_test_test PRIVATE LaserSafetyCalc_lib)
++target_link_libraries(Standards_Z136_1_2022_Table8a_T_1_test_test PRIVATE LaserSafetyCalc_dev_deps)
++add_test(Standards_Z136_1_2022_Table8a_T_1_test_test Standards_Z136_1_2022_Table8a_T_1_test_test)
++
++add_executable(Standards_Z136_1_2022_Table8b_C_E_test_test ${CMAKE_SOURCE_DIR}/tests/Standards/Z136_1/2022/Table8b/C_E_test.cpp)
++target_link_libraries(Standards_Z136_1_2022_Table8b_C_E_test_test PRIVATE GTest::gtest_main)
++target_link_libraries(Standards_Z136_1_2022_Table8b_C_E_test_test PRIVATE LaserSafetyCalc_lib)
++target_link_libraries(Standards_Z136_1_2022_Table8b_C_E_test_test PRIVATE LaserSafetyCalc_dev_deps)
++add_test(Standards_Z136_1_2022_Table8b_C_E_test_test Standards_Z136_1_2022_Table8b_C_E_test_test)
++
++add_executable(Standards_Z136_1_2022_Table8b_T_2_test_test ${CMAKE_SOURCE_DIR}/tests/Standards/Z136_1/2022/Table8b/T_2_test.cpp)
++target_link_libraries(Standards_Z136_1_2022_Table8b_T_2_test_test PRIVATE GTest::gtest_main)
++target_link_libraries(Standards_Z136_1_2022_Table8b_T_2_test_test PRIVATE LaserSafetyCalc_lib)
++target_link_libraries(Standards_Z136_1_2022_Table8b_T_2_test_test PRIVATE LaserSafetyCalc_dev_deps)
++add_test(Standards_Z136_1_2022_Table8b_T_2_test_test Standards_Z136_1_2022_Table8b_T_2_test_test)
++
++add_executable(Standards_Z136_1_2022_Table8b_alpha_max_test_test ${CMAKE_SOURCE_DIR}/tests/Standards/Z136_1/2022/Table8b/alpha_max_test.cpp)
++target_link_libraries(Standards_Z136_1_2022_Table8b_alpha_max_test_test PRIVATE GTest::gtest_main)
++target_link_libraries(Standards_Z136_1_2022_Table8b_alpha_max_test_test PRIVATE LaserSafetyCalc_lib)
++target_link_libraries(Standards_Z136_1_2022_Table8b_alpha_max_test_test PRIVATE LaserSafetyCalc_dev_deps)
++add_test(Standards_Z136_1_2022_Table8b_alpha_max_test_test Standards_Z136_1_2022_Table8b_alpha_max_test_test)
++
++add_executable(Standards_Z136_1_2022_Table8b_alpha_min_test_test ${CMAKE_SOURCE_DIR}/tests/Standards/Z136_1/2022/Table8b/alpha_min_test.cpp)
++target_link_libraries(Standards_Z136_1_2022_Table8b_alpha_min_test_test PRIVATE GTest::gtest_main)
++target_link_libraries(Standards_Z136_1_2022_Table8b_alpha_min_test_test PRIVATE LaserSafetyCalc_lib)
++target_link_libraries(Standards_Z136_1_2022_Table8b_alpha_min_test_test PRIVATE LaserSafetyCalc_dev_deps)
++add_test(Standards_Z136_1_2022_Table8b_alpha_min_test_test Standards_Z136_1_2022_Table8b_alpha_min_test_test)
++
++add_executable(Standards_Z136_1_2022_types_test_test ${CMAKE_SOURCE_DIR}/tests/Standards/Z136_1/2022/types_test.cpp)
++target_link_libraries(Standards_Z136_1_2022_types_test_test PRIVATE GTest::gtest_main)
++target_link_libraries(Standards_Z136_1_2022_types_test_test PRIVATE LaserSafetyCalc_lib)
++target_link_libraries(Standards_Z136_1_2022_types_test_test PRIVATE LaserSafetyCalc_dev_deps)
++add_test(Standards_Z136_1_2022_types_test_test Standards_Z136_1_2022_types_test_test)
+ 
+ add_executable(passing_functions_as_arguments_test ${CMAKE_SOURCE_DIR}/tests/passing_functions_as_arguments.cpp)
+ target_link_libraries(passing_functions_as_arguments_test PRIVATE GTest::gtest_main)
+@@ -117,6 +143,18 @@ target_link_libraries(passing_functions_as_arguments_test PRIVATE LaserSafetyCal
+ target_link_libraries(passing_functions_as_arguments_test PRIVATE LaserSafetyCalc_dev_deps)
+ add_test(passing_functions_as_arguments_test passing_functions_as_arguments_test)
+ 
++add_executable(passing_values_to_optional_args_test ${CMAKE_SOURCE_DIR}/tests/passing_values_to_optional_args.cpp)
++target_link_libraries(passing_values_to_optional_args_test PRIVATE GTest::gtest_main)
++target_link_libraries(passing_values_to_optional_args_test PRIVATE LaserSafetyCalc_lib)
++target_link_libraries(passing_values_to_optional_args_test PRIVATE LaserSafetyCalc_dev_deps)
++add_test(passing_values_to_optional_args_test passing_values_to_optional_args_test)
++
++add_executable(types_tests_test ${CMAKE_SOURCE_DIR}/tests/types_tests.cpp)
++target_link_libraries(types_tests_test PRIVATE GTest::gtest_main)
++target_link_libraries(types_tests_test PRIVATE LaserSafetyCalc_lib)
++target_link_libraries(types_tests_test PRIVATE LaserSafetyCalc_dev_deps)
++add_test(types_tests_test types_tests_test)
++
+ add_executable(z136_1_figures_test ${CMAKE_SOURCE_DIR}/tests/z136_1_figures.cpp)
+ target_link_libraries(z136_1_figures_test PRIVATE GTest::gtest_main)
+ target_link_libraries(z136_1_figures_test PRIVATE LaserSafetyCalc_lib)
+@@ -127,7 +165,7 @@ add_test(z136_1_figures_test z136_1_figures_test)
+ add_custom_target(cppship_group_binaries DEPENDS LaserSafetyCalc LaserSafetyCalc_lib)
+ add_custom_target(cppship_group_examples DEPENDS )
+ add_custom_target(cppship_group_benches DEPENDS )
+-add_custom_target(cppship_group_tests DEPENDS LSC_Standards_Z136_1_2022_Table7c_test LSC_Standards_Z136_1_2022_Table8a_C_A_test LSC_Standards_Z136_1_2022_Table8a_C_B_test LSC_Standards_Z136_1_2022_Table8a_C_C_test LSC_Standards_Z136_1_2022_Table8a_K_lambda_test LSC_Standards_Z136_1_2022_Table8a_T_1_test LSC_Standards_Z136_1_2022_Table8b_alpha_max_test LSC_Standards_Z136_1_2022_Table8b_alpha_min_test LSC_Standards_Z136_1_2022_types_test LSC_units_test passing_functions_as_arguments_test z136_1_figures_test)
++add_custom_target(cppship_group_tests DEPENDS Standards_Z136_1_2022_Table10a_LimitingApertureDiameter_test_test Standards_Z136_1_2022_Table7b_test_test Standards_Z136_1_2022_Table7c_test_test Standards_Z136_1_2022_Table7f_test_test Standards_Z136_1_2022_Table8a_C_A_test_test Standards_Z136_1_2022_Table8a_C_B_test_test Standards_Z136_1_2022_Table8a_C_C_test_test Standards_Z136_1_2022_Table8a_K_lambda_test_test Standards_Z136_1_2022_Table8a_T_1_test_test Standards_Z136_1_2022_Table8b_C_E_test_test Standards_Z136_1_2022_Table8b_T_2_test_test Standards_Z136_1_2022_Table8b_alpha_max_test_test Standards_Z136_1_2022_Table8b_alpha_min_test_test Standards_Z136_1_2022_types_test_test passing_functions_as_arguments_test passing_values_to_optional_args_test types_tests_test z136_1_figures_test)
+ 
+ # Footer
+ set(CPACK_PROJECT_NAME ${PROJECT_NAME})
+diff --git a/conanfile.txt b/conanfile.txt
+index a5e8f04..452be62 100644
+--- a/conanfile.txt
++++ b/conanfile.txt
+@@ -1,4 +1,5 @@
+ [requires]
++fmt/10.0.0
+ cd3-boost-unit-definitions/0.2.2
+ 
+ [test_requires]
+diff --git a/cxy-import.json b/cxy-import.json
+new file mode 100644
+index 0000000..64cddaa
+--- /dev/null
++++ b/cxy-import.json
+@@ -0,0 +1,13 @@
++{
++  "version": 1,
++  "proposed": "[package]\nname = \"lasersafetycalc\"\nversion = \"0.1.0\"\nstd = 23\n\n[dependencies]\nfmt = \"10.0.0\"\ncd3-boost-unit-definitions = \"0.2.2\"\n\n[dev-dependencies]\ngtest = \"cci.20210126\"\nbenchmark = \"1.7.1\"\n\n[test]\nseparate = true\n\n[bin]\ndefines = [\"LASERSAFETYCALC_VERSION=\\\"0.1.0\\\"\"]\n",
++  "inputs": {
++    "CMakeLists.txt": "3bb9b56c2ef12b8ea474924e1cdff6ce7ef8c57ecb3e347b73374d9351ed325b",
++    "cmake/conan.cmake": "4ff92fbcb4929342b75cf72d71280ada2156bad7caaf6f6835733bbd739135d6",
++    "conanfile.txt": "308f3cb28b93a55709d578b7c636560382fa298675f9d9cd813dfa4d7f3d1665"
++  },
++  "configuration": {
++    "os": "Linux",
++    "compiler": "gcc"
++  }
++}
+diff --git a/cxy.lock b/cxy.lock
+new file mode 100644
+index 0000000..5d78d1c
+--- /dev/null
++++ b/cxy.lock
+@@ -0,0 +1,36 @@
++{
++    "version": 1,
++    "inputs": {
++        "dependencies": {
++            "cd3-boost-unit-definitions": {
++                "version": "0.2.2"
++            },
++            "fmt": {
++                "version": "10.0.0"
++            }
++        },
++        "dev-dependencies": {
++            "gtest": {
++                "version": "cci.20210126"
++            }
++        },
++        "overrides": {}
++    },
++    "conan": {
++        "version": "0.5",
++        "requires": [
++            "zlib/1.4#f51abf05ab684e2283b6d4c1243b624f%1793979742.583",
++            "libbacktrace/cci.20210118#a7691bfccd8caaf66309df196790a5a1%1722218217.276",
++            "gtest/cci.20210126#7b8ec8c988c27b7f0769ca720054ad9f%1661112779.296",
++            "fmt/10.0.0#5f6e33fbc0936a6287c407846ed0c445%1735899174.639",
++            "cd3-boost-unit-definitions/0.2.2#29e038dd6002e168d4b69c7c3bc74149%1701109744.452",
++            "bzip2/1.0.8#5783c8a17fc6c04697bed2aabc908f93%1743246801.872",
++            "boost/1.80.0#496d489eb4ab77dc6ffd0d8123e89a7a%1736197438.447"
++        ],
++        "build_requires": [
++            "b2/5.2.1#91bc73931a0acb655947a81569ed8b80%1718416612.241"
++        ],
++        "python_requires": [],
++        "config_requires": []
++    }
++}
+diff --git a/cxy.toml b/cxy.toml
+new file mode 100644
+index 0000000..e18b7e7
+--- /dev/null
++++ b/cxy.toml
+@@ -0,0 +1,20 @@
++[package]
++name = "lasersafetycalc"
++version = "0.1.0"
++std = 23
++
++[dependencies]
++fmt = "10.0.0"
++cd3-boost-unit-definitions = "0.2.2"
++
++[dev-dependencies]
++gtest = "cci.20210126"
++
++[test]
++separate = true
++
++[layout]
++test-patterns = ["*_test.cpp", "*.test.cpp", "*_tests.cpp"]
++
++[bin]
++defines = ["LASERSAFETYCALC_VERSION=\"0.1.0\""]

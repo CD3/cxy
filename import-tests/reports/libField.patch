@@ -1,0 +1,87 @@
+diff --git a/cxy-import.json b/cxy-import.json
+new file mode 100644
+index 0000000..be0ef25
+--- /dev/null
++++ b/cxy-import.json
+@@ -0,0 +1,13 @@
++{
++  "version": 1,
++  "proposed": "[package]\nname = \"libfield\"\nversion = \"0.9.1\"\nstd = 20\n\n[dependencies]\nboost = {version = \"1.80.0\", options = {header_only = true}}\nhdf5 = \"1.14.1\"\n\n[dev-dependencies]\ncatch2 = \"3.3.1\"\n\n[layout]\ntests = \"testing/CatchTests\"\ninclude = \"src\"\n\n[build]\ndefines = [\"HAVE_HDF5_CPP\", \"TESTING\"]\nflags = [\"-Wall\", \"-Wextra\", \"-Wno-unknown-pragmas\", \"-Wno-unused-parameter\", \"-pedantic\", \"-Werror\"]\n",
++  "inputs": {
++    "CMakeLists.txt": "46b0cd05e14c5ff1e96cf8ec3014c1ef233f1f5f8660bde17c7ccc4a17bdc0d5",
++    "conanfile.txt": "c30fd11736e227a90b5d0fcd9b68d8c0c9cb212f51e81880531dc910ce5efa19",
++    "testing/CMakeLists.txt": "4278413e6dbc28507635540788e152cae491039b5f0a69261859c32709ba3ad8"
++  },
++  "configuration": {
++    "os": "Linux",
++    "compiler": "gcc"
++  }
++}
+diff --git a/cxy.lock b/cxy.lock
+new file mode 100644
+index 0000000..ba2fd09
+--- /dev/null
++++ b/cxy.lock
+@@ -0,0 +1,36 @@
++{
++    "version": 1,
++    "inputs": {
++        "dependencies": {
++            "boost": {
++                "version": "1.80.0",
++                "options": {
++                    "header_only": true
++                }
++            },
++            "hdf5": {
++                "version": "1.14.1"
++            }
++        },
++        "dev-dependencies": {
++            "catch2": {
++                "version": "3.3.1"
++            }
++        },
++        "overrides": {}
++    },
++    "conan": {
++        "version": "0.5",
++        "requires": [
++            "zlib/1.4#f51abf05ab684e2283b6d4c1243b624f%1793979742.583",
++            "hdf5/1.14.1#c4a050d9d971e55cf78fb142b7135f0c%1728127432.583",
++            "catch2/3.3.1#c65eb5df4dbe3fa813d6eb4ed1313fd7%1726584455.356",
++            "boost/1.80.0#496d489eb4ab77dc6ffd0d8123e89a7a%1736197438.447"
++        ],
++        "build_requires": [
++            "cmake/3.31.6#ed0e6c1d49bd564ce6fed1a19653b86d%1740594968.467"
++        ],
++        "python_requires": [],
++        "config_requires": []
++    }
++}
+diff --git a/cxy.toml b/cxy.toml
+new file mode 100644
+index 0000000..4e78fe9
+--- /dev/null
++++ b/cxy.toml
+@@ -0,0 +1,20 @@
++[package]
++name = "libfield"
++version = "0.9.1"
++std = 20
++
++[dependencies]
++boost = {version = "1.80.0", options = {header_only = true}}
++hdf5 = "1.14.1"
++
++[dev-dependencies]
++catch2 = "3.3.1"
++
++[layout]
++tests = "testing/CatchTests"
++include = "src"
++
++[build]
++defines = ["HAVE_HDF5_CPP", "TESTING"]
++flags = ["-Wall", "-Wextra", "-Wno-unknown-pragmas", "-Wno-unused-parameter", "-pedantic", "-Werror", "-fopenmp"]
++link-flags = ["-fopenmp"]
