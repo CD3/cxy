@@ -22,3 +22,18 @@ notes = "A small library that was create with cppship and exported, so the layou
 source = "https://github.com/CD3/libField.git"
 ref = "master"
 notes = "A small header-only library"
+
+[projects.libInterpolate]
+source = "https://github.com/CD3/libInterpolate.git"
+ref = "master"
+notes = "A (semi) popular C++ interpolation library with simple interface."
+
+[projects.libIntegrate]
+source = "https://github.com/CD3/libIntegrate.git"
+ref = "master"
+notes = "Simple numerical integration library with support for discretized data."
+
+[projects.libArrhenius]
+source = "https://github.com/CD3/libArrhenius.git"
+ref = "master"
+notes = "Library with CLI for doing Arrhenius damage integral calculations."

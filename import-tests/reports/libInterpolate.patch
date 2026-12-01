@@ -1,0 +1,108 @@
+diff --git a/cxy-import.json b/cxy-import.json
+new file mode 100644
+index 0000000..76b7d58
+--- /dev/null
++++ b/cxy-import.json
+@@ -0,0 +1,15 @@
++{
++  "version": 1,
++  "proposed": "[package]\nname = \"libinterpolate\"\nversion = \"2.7.2\"\nstd = 17\n\n[dependencies]\nboost = {version = \"1.85.0\", options = {header_only = true}}\neigen = \"3.4.0\"\n\n[dev-dependencies]\ncatch2 = \"3.6.0\"\ngsl = \"2.7.1\"\n\n[layout]\ntests = \"testing/CatchTests\"\ninclude = \"src\"\n\n[build]\ndefines = [\"HAVE_GSL\", \"TESTING\"]\nflags = [\"-Wall\", \"-Wextra\", \"-pedantic\", \"-Wno-unknown-pragmas\", \"-Wno-unused-parameter\", \"-Wno-gnu-zero-variadic-macro-arguments\", \"-Werror\"]\n",
++  "inputs": {
++    "CMakeLists.txt": "4876d41e54c0e8a613b4f28bbb1f5c0713264cbbcbbdb146fd7ddc3f05023826",
++    "conanfile.txt": "cb7bf664b8d05dec7c65302b95368ac49822cf1ba50779af29462fbd654728f2",
++    "src/libInterpolate/version.h.in": "a5288cc7ebbe5cec7c2031fad7bf0bb6f206c224ea806363d250df1f0f6d3d71",
++    "testing/CMakeLists.txt": "12626b6b6e1c115ed166c1d864bd98531f03146ec67fa313445b5dde1d0f4887",
++    "version.cmake": "fe68b9c31885a564e2547ac00ff32afb9539639a269982bfeeece340fa310275"
++  },
++  "configuration": {
++    "os": "Linux",
++    "compiler": "gcc"
++  }
++}
+diff --git a/cxy.lock b/cxy.lock
+new file mode 100644
+index 0000000..47a6b52
+--- /dev/null
++++ b/cxy.lock
+@@ -0,0 +1,43 @@
++{
++    "version": 1,
++    "inputs": {
++        "dependencies": {
++            "boost": {
++                "version": "1.85.0",
++                "options": {
++                    "header_only": true
++                }
++            },
++            "eigen": {
++                "version": "3.4.0"
++            }
++        },
++        "dev-dependencies": {
++            "catch2": {
++                "version": "3.6.0"
++            },
++            "gsl": {
++                "version": "2.7.1"
++            }
++        },
++        "overrides": {}
++    },
++    "conan": {
++        "version": "0.5",
++        "requires": [
++            "gsl/2.7.1#52104542e924a0bbe91bd2e227d1015d%1703783952.094",
++            "eigen/3.4.0#2e192482a8acff96fe34766adca2b24c%1680436083.8",
++            "catch2/3.6.0#c25921b857112b605fa54b0906d6b474%1736250258.827",
++            "boost/1.85.0#f37e8b5d24d10df58dbfbcfa6a9b0a54%1790854195.098"
++        ],
++        "build_requires": [
++            "m4/1.4.19#b38ced39a01e31fef5435bc634461fd2%1700758725.451",
++            "libtool/2.4.7#e7ba69655fa510cbd215ff62a48e35ed%1791190679.38",
++            "gnu-config/cci.20210814#466e9d4d7779e1c142443f7ea44b4284%1762363589.329",
++            "automake/1.16.5#b91b7c384c3deaa9d535be02da14d04f%1755524470.56",
++            "autoconf/2.71#51077f068e61700d65bb05541ea1e4b0%1731054366.86"
++        ],
++        "python_requires": [],
++        "config_requires": []
++    }
++}
+diff --git a/cxy.toml b/cxy.toml
+new file mode 100644
+index 0000000..bd8f00d
+--- /dev/null
++++ b/cxy.toml
+@@ -0,0 +1,32 @@
++[package]
++name = "libinterpolate"
++version = "2.7.2"
++std = 17
++
++[dependencies]
++boost = {version = "1.85.0", options = {header_only = true}}
++eigen = "3.4.0"
++
++[dev-dependencies]
++catch2 = "3.6.0"
++gsl = "2.7.1"
++
++[layout]
++tests = "testing/CatchTests"
++include = "src"
++
++[build]
++defines = ["HAVE_GSL", "TESTING"]
++flags = ["-Wall", "-Wextra", "-pedantic", "-Wno-unknown-pragmas", "-Wno-unused-parameter", "-Wno-gnu-zero-variadic-macro-arguments", "-Werror", "-fopenmp"]
++link-flags = ["-fopenmp"]
++
++[when.msvc.lib]
++defines = ["_USE_MATH_DEFINES"]
++
++[configure.values]
++libInterpolate_FULL_VERSION = "2.7.2-5-gd756a77"
++
++[configure.files.version]
++input = "src/libInterpolate/version.h.in"
++output = "libInterpolate/version.h"
++into = "lib"

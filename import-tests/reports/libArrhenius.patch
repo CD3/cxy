@@ -1,0 +1,115 @@
+diff --git a/cxy-import.json b/cxy-import.json
+new file mode 100644
+index 0000000..cee5cee
+--- /dev/null
++++ b/cxy-import.json
+@@ -0,0 +1,15 @@
++{
++  "version": 1,
++  "proposed": "[package]\nname = \"libarrhenius\"\nversion = \"0.4.0\"\nstd = 20\n\n[dependencies]\nboost = \"1.81.0\"\neigen = \"3.3.7\"\n\n[dev-dependencies]\ncatch2 = \"3.7.1\"\n\n[layout]\ntests = \"tests/CatchTests\"\ninclude = \"src\"\n\n[bin.arrhenius-cli]\nmain = \"applications/Arrhenius-cli.cpp\"\n\n[configure.values]\nPROJECT_NAME = \"libArrhenius\"\nlibArrhenius_VERSION = \"0.4.0\"\nlibArrhenius_VERSION_FULL = \"\"\nlibArrhenius_GIT_COMMIT_ID = \"\"\nlibArrhenius_GIT_COMMIT_AUTHOR = \"\"\nlibArrhenius_GIT_COMMIT_DATE = \"\"\nlibArrhenius_GIT_COMMIT_BRANCH = \"\"\nlibArrhenius_GIT_COMMIT_DESC = \"\"\n\n[configure.files.version-step]\ninput = \"src/libArrhenius/version.h.in\"\noutput = \"version.h\"\nsubstitute = \"all\"\n\n[configure.files.version]\nfrom = \"version-step\"\noutput = \"libArrhenius/version.h\"\ninto = \"bin.arrhenius-cli\"\nsubstitute = \"all\"\n\n[test]\nseparate = true\n",
++  "inputs": {
++    "CMakeLists.txt": "df69918ab138243697c7ffce25e26c5b8d28db7ef4d8be2682f7530f4055d4ea",
++    "applications/CMakeLists.txt": "d87f8ad31b3e3d8b3b49722ddb7a14f2452d1f2d4632c8366601ef6560b3c0b4",
++    "conanfile.txt": "086727f14677722f3ec2648a5801fa7b79e7d72e106b1b9b114444609ad54252",
++    "src/libArrhenius/version.h.in": "f9041cce0123e5ff814f2de93b41a4f1907e3d3d0b418cdf33ee8cfaa55423ae",
++    "tests/CMakeLists.txt": "c110a4052e8cd27fe2eb088ca755392ab396b0965b5f94eaec0b8bbdf97aa02b"
++  },
++  "configuration": {
++    "os": "Linux",
++    "compiler": "gcc"
++  }
++}
+diff --git a/cxy.lock b/cxy.lock
+new file mode 100644
+index 0000000..1664b12
+--- /dev/null
++++ b/cxy.lock
+@@ -0,0 +1,35 @@
++{
++    "version": 1,
++    "inputs": {
++        "dependencies": {
++            "boost": {
++                "version": "1.81.0"
++            },
++            "eigen": {
++                "version": "3.3.7"
++            }
++        },
++        "dev-dependencies": {
++            "catch2": {
++                "version": "3.7.1"
++            }
++        },
++        "overrides": {}
++    },
++    "conan": {
++        "version": "0.5",
++        "requires": [
++            "zlib/1.4#f51abf05ab684e2283b6d4c1243b624f%1793979742.583",
++            "libbacktrace/cci.20210118#a7691bfccd8caaf66309df196790a5a1%1722218217.276",
++            "eigen/3.3.7#3e0da8490c5baaa197f40586827740a0%1680436084.454",
++            "catch2/3.7.1#d828f12a91e21037c58d9f08ddb63b5d%1736250257.042",
++            "bzip2/1.0.8#5783c8a17fc6c04697bed2aabc908f93%1743246801.872",
++            "boost/1.81.0#efc36538d4650d37ee914eceaea4004d%1736197436.037"
++        ],
++        "build_requires": [
++            "b2/5.2.1#91bc73931a0acb655947a81569ed8b80%1718416612.241"
++        ],
++        "python_requires": [],
++        "config_requires": []
++    }
++}
+diff --git a/cxy.toml b/cxy.toml
+new file mode 100644
+index 0000000..5208a36
+--- /dev/null
++++ b/cxy.toml
+@@ -0,0 +1,47 @@
++[package]
++name = "libarrhenius"
++version = "0.4.0"
++std = 20
++
++[dependencies]
++boost = "1.81.0"
++eigen = "3.3.7"
++
++[dev-dependencies]
++catch2 = "3.7.1"
++
++[layout]
++tests = "tests/CatchTests"
++include = "src"
++
++[bin.arrhenius-cli]
++main = "applications/Arrhenius-cli.cpp"
++
++[configure.values]
++PROJECT_NAME = "libArrhenius"
++libArrhenius_VERSION = "0.4.0"
++libArrhenius_VERSION_FULL = ""
++libArrhenius_GIT_COMMIT_ID = ""
++libArrhenius_GIT_COMMIT_AUTHOR = ""
++libArrhenius_GIT_COMMIT_DATE = ""
++libArrhenius_GIT_COMMIT_BRANCH = ""
++libArrhenius_GIT_COMMIT_DESC = ""
++
++[configure.files.version-step]
++input = "src/libArrhenius/version.h.in"
++output = "version.h"
++substitute = "all"
++
++[configure.files.version]
++from = "version-step"
++output = "libArrhenius/version.h"
++into = "lib"
++substitute = "all"
++
++[test]
++separate = true
++
++# OpenMP, as FindOpenMP gives it with GCC; gnu++20 as the profile's cppstd=gnu20 gives it
++[when.'any(gcc, clang)'.build]
++flags = ["-fopenmp", "-std=gnu++20"]
++link-flags = ["-fopenmp"]
