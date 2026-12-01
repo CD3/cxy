@@ -61,6 +61,10 @@ cmd = "ruff format --check"
 help = "Run the type checker"
 cmd = "ty check"
 
+[tool.poe.tasks.import-tests]
+help = "Test cxy import on the projects in import-tests/projects.toml"
+cmd = "python import-tests/import_tests.py"
+
 [tool.poe.tasks.check]
 help = "Run the linter, formatting check, type checker and unit tests"
 sequence = ["lint", "format-check", "typecheck", "test"]

@@ -1,0 +1,24 @@
+# Projects to test `cxy import` on. See README.md here.
+#
+# [projects.NAME]
+# source = "https://github.com/OWNER/REPO.git"   # or a local repository: "~/Code/demo"
+# ref = "v2.0.3"          # a branch, tag or commit; the default branch if left out
+# path = "."              # where the project is in the repository, if not at the top
+# profile = "default"     # the Conan profile
+# test = false            # also run `cxy test`
+# platforms = []          # Linux, Darwin, Windows; all if empty
+# notes = ""              # why it's here, what it exercises
+#
+# Only list projects that you trust: importing runs their CMake and Conan code.
+
+[projects]
+
+[projects.laser-safety-calc]
+source = "~/Code/sync/projects/LaserSafetyCalc"
+ref = "main"
+notes = "A small library that was create with cppship and exported, so the layout should already match our default."
+
+[projects.libField]
+source = "https://github.com/CD3/libField.git"
+ref = "master"
+notes = "A small header-only library"

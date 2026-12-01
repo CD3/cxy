@@ -8,3 +8,6 @@ wheels/
 
 # Virtual environments
 .venv
+
+# Clones and results of the import tests
+.import-tests/

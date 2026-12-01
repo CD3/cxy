@@ -615,6 +615,7 @@ uv run poe format-check   # ruff; fix with "uv run ruff format"
 uv run poe typecheck      # ty
 uv run poe test           # unit tests
 uv run poe test -m e2e    # real builds; set CONAN_HOME to isolate the Conan cache
+uv run poe import-tests   # cxy import on real projects; see import-tests/README.md
 ```
 
 ## License
