@@ -16,6 +16,9 @@ means; the report is the result.
 - Never change cxy itself (`src/`, `tests/`, `docs/`, `README.md`). If cxy has a bug, work
   around it in the project or its cxy.toml and report it.
 - Work only in the project's clone, apart from writing the report and patch.
+- A private project (`"private": true` from `info`) is one whose source must not be published.
+  Write its report and patch only where `info` says, which is outside the repository, and
+  never put its name, URL, code or file names in any file that git tracks.
 - Never commit or push in the clone, and never push anywhere.
 - Prefer, in this order: (1) an option to `cxy import`, (2) editing the `cxy.toml` it wrote,
   (3) changing the project's CMake or Conan files. Change the project only when cxy.toml can't
@@ -27,8 +30,9 @@ means; the report is the result.
 
 Run commands from the cxy repository, and run cxy as `uv run --project <cxy repository> cxy`.
 
-1. Run `uv run python import-tests/import_tests.py reset NAME --print-dir` to get a clean clone
-   at the project's ref and its directory. Read `projects.toml` for its profile and notes.
+1. Run `uv run python import-tests/import_tests.py info NAME` for the project's directory,
+   profile, notes, and where its report and patch go. Then run
+   `uv run python import-tests/import_tests.py reset NAME` for a clean clone at its ref.
 2. Look at the project before importing: its CMakeLists.txt files, conanfile, targets, tests,
    generated files, options and any `configure_file`, `add_custom_command`, `FetchContent`,
    `find_package` or `ExternalProject` use. Note what you expect import to have trouble with.
@@ -42,9 +46,9 @@ Run commands from the cxy repository, and run cxy as `uv run --project <cxy repo
    plain CMake in a scratch build directory if you must. Missing targets are failures.
 6. If it can't be made to work, stop at a reasonable point and report how far you got and what
    blocks the rest.
-7. Write `import-tests/reports/NAME.patch` with every change, cxy.toml included: run
+7. Write the patch, at the path that `info` gives, with every change, cxy.toml included: run
    `git add -N . && git diff` in the clone, then `git reset` so nothing stays staged.
-8. Write `import-tests/reports/NAME.md`, as below.
+8. Write the report, at the path that `info` gives, as below.
 
 ## The report
 

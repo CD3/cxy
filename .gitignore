@@ -9,5 +9,6 @@ wheels/
 # Virtual environments
 .venv
 
-# Clones and results of the import tests
+# Clones, results and private reports of the import tests, and private projects
 .import-tests/
+import-tests/projects.local.toml

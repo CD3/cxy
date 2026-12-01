@@ -6,12 +6,17 @@
     uv run poe import-tests status          # the last result of each project, on this machine
     uv run poe import-tests sync            # clone what's missing and fetch the rest
     uv run poe import-tests reset NAME      # put a clone back to its ref, for working on it
+    uv run poe import-tests info NAME       # where a project's clone and report are, as JSON
 
 A test resets the clone to its ref, then runs `cxy import` and `cxy build` in it, and `cxy test`
 if the project says so. A project passes if they all succeed without any change. The clones,
 logs and results are in .import-tests/ in the repository, or $CXY_IMPORT_TESTS_DIR, and the
 results are for this machine only, so each machine tests what hasn't passed on it.
 $CXY_IMPORT_TESTS_CONFIG names another projects.toml.
+
+Projects that must not be committed, such as private repositories, go in projects.local.toml
+beside projects.toml, which git ignores, or in the file that $CXY_IMPORT_TESTS_LOCAL names.
+They are private: their reports go in the work directory, not in import-tests/reports/.
 """
 
 import argparse
@@ -29,6 +34,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPOSITORY = HERE.parent
 CONFIG = Path(os.environ.get("CXY_IMPORT_TESTS_CONFIG", HERE / "projects.toml"))
+LOCAL = Path(os.environ.get("CXY_IMPORT_TESTS_LOCAL", HERE / "projects.local.toml"))
 SYSTEM = platform.system()  # Linux, Darwin or Windows
 
 
@@ -46,6 +52,10 @@ class Project:
     platforms: list[str] = field(default_factory=list)
     """The systems to test on (Linux, Darwin, Windows), or all if empty."""
     notes: str = ""
+    private: bool = False
+    """From the local file: its report stays out of the repository."""
+    config: Path = CONFIG
+    """The file that lists it, which a relative source is relative to."""
 
 
 def work_dir() -> Path:
@@ -60,31 +70,50 @@ def project_dir(project: Project) -> Path:
     return clone_dir(project) / project.path
 
 
+def report_path(project: Project) -> Path:
+    directory = work_dir() / "reports" if project.private else HERE / "reports"
+    return directory / f"{project.name}.md"
+
+
 def load() -> dict[str, Project]:
-    with CONFIG.open("rb") as file:
-        table = tomllib.load(file).get("projects", {})
-    known = set(Project.__dataclass_fields__) - {"name"}
-    projects = {}
-    for name, settings in table.items():
-        unknown = set(settings) - known
-        if unknown:
-            sys.exit(f"projects.{name}: unknown settings {', '.join(sorted(unknown))}")
-        if "source" not in settings:
-            sys.exit(f"projects.{name}: source is required")
-        projects[name] = Project(name, **settings)
+    known = set(Project.__dataclass_fields__) - {"name", "private", "config"}
+    projects: dict[str, Project] = {}
+    for config, private in ((CONFIG, False), (LOCAL, True)):
+        if private and not config.is_file():
+            continue
+        with config.open("rb") as file:
+            table = tomllib.load(file).get("projects", {})
+        for name, settings in table.items():
+            where = f"{config.name}: projects.{name}"
+            unknown = set(settings) - known
+            if unknown:
+                sys.exit(f"{where}: unknown settings {', '.join(sorted(unknown))}")
+            if "source" not in settings:
+                sys.exit(f"{where}: source is required")
+            if name in projects:
+                sys.exit(f"{where}: {projects[name].config.name} has a project of that name too")
+            projects[name] = Project(name, **settings, private=private, config=config)
     return projects
 
 
 def source_url(project: Project) -> str:
     if "://" in project.source or project.source.startswith("git@"):
         return project.source
-    return str((CONFIG.parent / Path(project.source).expanduser()).resolve())
+    return str((project.config.parent / Path(project.source).expanduser()).resolve())
 
 
 def git(*args: str, cwd: Path | None = None) -> str:
-    done = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+    # Fail rather than wait for a password that nobody will type.
+    environment = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    done = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, env=environment)
     if done.returncode != 0:
-        raise RuntimeError(f"git {' '.join(args)} failed:\n{done.stderr.strip()}")
+        message = f"git {' '.join(args)} failed:\n{done.stderr.strip()}"
+        if "terminal prompts disabled" in done.stderr:
+            message += (
+                "\nThe repository needs credentials: use an SSH URL, or set up a git "
+                "credential helper, so that git can clone without asking."
+            )
+        raise RuntimeError(message)
     return done.stdout.strip()
 
 
@@ -275,6 +304,8 @@ def main() -> int:
     reset_parser = commands.add_parser("reset", help="put a clone back to its ref")
     reset_parser.add_argument("name")
     reset_parser.add_argument("--print-dir", action="store_true", help="print the project dir")
+    info_parser = commands.add_parser("info", help="where a project's clone and report are")
+    info_parser.add_argument("name")
     args = parser.parse_args()
     projects = load()
     names = getattr(args, "names", None) or ([args.name] if hasattr(args, "name") else [])
@@ -285,6 +316,23 @@ def main() -> int:
         return command_run(projects, names, getattr(args, "all", False))
     if args.command == "status":
         return command_status(projects)
+    if args.command == "info":
+        project = projects[args.name]
+        report = report_path(project)
+        information = {
+            "name": project.name,
+            "source": project.source,
+            "ref": project.ref,
+            "profile": project.profile,
+            "test": project.test,
+            "notes": project.notes,
+            "private": project.private,
+            "project_dir": str(project_dir(project)),
+            "report": str(report),
+            "patch": str(report.with_suffix(".patch")),
+        }
+        print(json.dumps(information, indent=2))
+        return 0
     try:
         if args.command == "sync":
             for project in [projects[n] for n in names] or projects.values():
