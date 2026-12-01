@@ -656,3 +656,15 @@ def test_configured_header_only_library():
     text = cmake.cmakelists(manifest, Sources.default(manifest, has_headers=True), {})
     directory = '"${CMAKE_CURRENT_BINARY_DIR}/configured/app_lib"'
     assert f"target_include_directories(app_lib INTERFACE {directory})" in text
+
+
+def test_program_include():
+    manifest = parse(
+        '[package]\nname = "app"\nversion = "1.0"\n'
+        '[bin.app]\nsources = "src"\ninclude = "src/include"\n'
+    )
+    sources = Sources.default(manifest, lib=("lib/a.cpp",), app=("src/b.cpp",), main="src/main.cpp")
+    text = cmake.cmakelists(manifest, sources, {})
+    # Tests that link the program's objects find its headers too.
+    assert 'target_include_directories(app_app PUBLIC "src/include")' in text
+    assert 'target_include_directories(app PRIVATE "src/include")' in text

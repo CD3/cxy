@@ -155,7 +155,7 @@ class Component:
     directory: str | None
     """Its sources and private headers. A program may have only a main file."""
     include: str | None = None
-    """A library's public headers."""
+    """A library's public headers, or a directory of headers that a program's sources include."""
     main: str | None = None
     """A program's main file. Without a suffix, it may have that of any source, and must be in
     the program's directory."""
@@ -921,10 +921,13 @@ def _programs(
     programs = []
     for name, value in named.items():
         where = f"bin.{name}"
-        _known(value, PROGRAM_KEYS | {"sources", "main", "uses"}, f"[{where}]")
+        _known(value, PROGRAM_KEYS | {"sources", "main", "include", "uses"}, f"[{where}]")
         directory = None
         if "sources" in value:
             directory = _directory(value["sources"], f"{where}.sources", layout)
+        include = None
+        if "include" in value:
+            include = _directory(value["include"], f"{where}.include", layout)
         if "main" in value:
             main = _inside(value["main"], f"{where}.main")
             if PurePosixPath(main).suffix not in SOURCE_SUFFIXES:
@@ -941,6 +944,7 @@ def _programs(
                 name,
                 Kind.PROGRAM,
                 directory,
+                include=include,
                 main=main,
                 uses=uses,
                 settings=_settings(value, where, PROGRAM_KEYS),

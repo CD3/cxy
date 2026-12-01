@@ -21,6 +21,7 @@ import tomlkit
 from cxy.core import closure, configuring, genex, imported, merging, pipeline, testing, tools
 from cxy.core import manifest as manifests
 from cxy.core.errors import CxyError
+from cxy.core.filetypes import is_cpp
 from cxy.core.manifest import STANDARDS, ConfiguredFile, Kind, Layout, Manifest, OptionValue
 from cxy.core.pipeline import BuildOptions
 from cxy.core.project import Project, Sources
@@ -1418,6 +1419,19 @@ def _components(
         if program is None:
             continue
         used = uses(target)
+        # Its own include directories: not its sources, nor what the libraries it uses give.
+        provided = {program.get("sources")}
+        for link in target.links:
+            if link in by_name:
+                provided |= {public(by_name[link]), _home(by_name[link])}
+        candidates = [i for i in target.includes if i not in provided]
+        if len(candidates) > 1:
+            findings.problems.append(
+                f"{target.name} uses several include directories ({', '.join(candidates)}), but "
+                f"cxy gives a program one: {candidates[0]}"
+            )
+        if candidates:
+            program["include"] = candidates[0]
         if set(used) != set(every):
             program["uses"] = list(used)
         bins[name] = program
@@ -1477,6 +1491,8 @@ def _carry_configured(
     ``builtins`` the values that cxy gives templates, which [configure.values] needn't repeat.
     """
     searching: dict[str, list[Target]] = {}
+    every_output: set[Path] = set()
+    """Every file that a configure_file call wrote, cxy's or not."""
     for target in targets:
         for directory in target.generated_includes:
             searching.setdefault(directory, []).append(target)
@@ -1494,6 +1510,7 @@ def _carry_configured(
             if output.is_dir():
                 output = output / Path(call.input).name
             outputs.append(output.resolve())
+        every_output.update(outputs)
         read = {Path(call.input).resolve() for call in cmake.configured}
         written: dict[Path, str] = {}
         # What each call wrote, as performed here: a later call may have overwritten the file.
@@ -1612,13 +1629,29 @@ def _carry_configured(
             for name in unread:
                 del files[name]
     for directory, searchers in searching.items():
+        names = [t.name for t in searchers]
+        who = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+        verb = "includes" if len(names) == 1 else "include"
+        # What else is there after configuring, such as headers that execute_process or file()
+        # copied or wrote. A directory with one configured file may have others.
+        others = []
+        if build is not None:
+            # With --update, what the cxy.toml being updated configures counts as written too.
+            ours = {(build / directory / o).resolve() for o in configured}
+            others = _unconfigured(build / directory, every_output | ours)
+        if others:
+            shown = ", ".join(others[:3]) + (
+                f" and {len(others) - 3} more" if len(others) > 3 else ""
+            )
+            findings.problems.append(
+                f"{who} {verb} headers from {directory} in the build tree that no configure_file "
+                f"call writes: {shown}; cxy writes only configured files there"
+            )
+            continue
         if directory in accounted:
             continue
         if build is not None and any((build / directory / o).is_file() for o in configured):
             continue
-        names = [t.name for t in searchers]
-        who = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
-        verb = "includes" if len(names) == 1 else "include"
         findings.problems.append(
             f"{who} {verb} headers from {directory} in the build tree, which no configure_file "
             "call that cxy can describe writes; cxy writes only configured files there"
@@ -1634,6 +1667,24 @@ def _carry_configured(
         entries[name] = entry
     configure["files"] = entries
     document["configure"] = configure
+
+
+def _unconfigured(directory: Path, written: set[Path]) -> list[str]:
+    """The C++ files in a build-tree directory that no configure_file call wrote, relative to
+    it, leaving out CMake's own files and the dependencies that FetchContent puts there."""
+    if not directory.is_dir():
+        return []
+    found = []
+    for path in sorted(directory.rglob("*")):
+        relative = path.relative_to(directory)
+        if (
+            path.is_file()
+            and is_cpp(path)
+            and not {"CMakeFiles", "_deps"} & set(relative.parts)
+            and path.resolve() not in written
+        ):
+            found.append(relative.as_posix())
+    return found
 
 
 def _unused(files: Mapping[str, Any], base: str) -> str:

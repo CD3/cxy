@@ -176,6 +176,43 @@ def test_what_cxy_cannot_build(tmp_path):
     assert "would also compile" in problems and "lib/unused.cpp" in problems
 
 
+def test_program_include_directories(tmp_path):
+    write(
+        tmp_path,
+        {
+            "include/demo/a.hpp": "",
+            "lib/a.cpp": "",
+            "src/main.cpp": "",
+            "testing/include/catch.hpp": "",
+            "testing/more/extra.hpp": "",
+            "testing/src/main.cpp": "",
+            "testing/src/one.cpp": "",
+        },
+    )
+    library = Target("demo_lib", "STATIC_LIBRARY", sources=("lib/a.cpp",), includes=("include",))
+    tests = ("testing/src/main.cpp", "testing/src/one.cpp")
+
+    def runner(*includes):
+        return Target(
+            "unittests", "EXECUTABLE", "unittests", tests, includes=includes, links=("demo_lib",)
+        )
+
+    app = Target("demo", "EXECUTABLE", "demo", ("src/main.cpp",), links=("demo_lib",))
+    # The library's include directory comes with it; the program's own is its include.
+    manifest, findings = propose(tmp_path, [library, app, runner("include", "testing/include")])
+    assert findings.problems == []
+    program = next(c for c in manifest.components if c.name == "unittests")
+    assert (program.directory, program.include) == ("testing/src", "testing/include")
+    # Several are reported, not dropped.
+    _, findings = propose(
+        tmp_path, [library, app, runner("testing/include", "testing/more", "include")]
+    )
+    assert findings.problems == [
+        "unittests uses several include directories (testing/include, testing/more), but cxy "
+        "gives a program one: testing/include"
+    ]
+
+
 def test_program_with_another_main_file(tmp_path):
     write(
         tmp_path,
@@ -235,13 +272,31 @@ def test_configured_headers(tmp_path):
     cmake = CMakeProject("Demo", "1.0", tuple(targets))
     importing.propose(tmp_path, RECIPE, cmake, findings, build=build)
     assert findings.problems == [
-        "demo_lib and demo include headers from generated in the build tree, which no "
-        "configure_file call that cxy can describe writes; cxy writes only configured files there"
+        "demo_lib and demo include headers from generated in the build tree that no "
+        "configure_file call writes: demo/version.h; cxy writes only configured files there"
     ]
     # Once cxy.toml configures a file that is there, the directory is accounted for.
     findings = Findings()
     importing.propose(tmp_path, RECIPE, cmake, findings, build=build, configured=["demo/version.h"])
     assert findings.problems == []
+    # But not the other files there, such as headers that execute_process copied.
+    write(build, {f"generated/demo/copied{i}.hpp": "" for i in range(4)})
+    write(build, {"generated/CMakeFiles/x.cpp": "", "generated/demo/notes.txt": ""})
+    findings = Findings()
+    importing.propose(tmp_path, RECIPE, cmake, findings, build=build, configured=["demo/version.h"])
+    assert findings.problems == [
+        "demo_lib and demo include headers from generated in the build tree that no "
+        "configure_file call writes: demo/copied0.hpp, demo/copied1.hpp, demo/copied2.hpp and "
+        "1 more; cxy writes only configured files there"
+    ]
+    # An empty directory is still reported, since a build step may write into it.
+    (build / "generated").rename(build / "gone")
+    findings = Findings()
+    importing.propose(tmp_path, RECIPE, cmake, findings, build=build)
+    assert findings.problems == [
+        "demo_lib and demo include headers from generated in the build tree, which no "
+        "configure_file call that cxy can describe writes; cxy writes only configured files there"
+    ]
 
 
 def test_configure_file_calls(tmp_path):

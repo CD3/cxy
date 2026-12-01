@@ -218,6 +218,7 @@ uses = ["core"]            # libraries it links, which pass on their definitions
 
 [bin.scatter]
 sources = "apps/scatter"   # main.cpp here is the main file
+include = "apps/include"   # more headers that its sources include, if any
 
 [bin.convert]
 main = "tools/convert.cpp" # a program may be only its main file
@@ -225,7 +226,8 @@ uses = ["io"]              # by default, every library
 ```
 
 - The deepest directory decides where a file belongs, as with `[layout]`.
-- Tests link every library and the code of every program.
+- Tests link every library and the code of every program, and find a program's `include`
+  headers too.
 - `cxy run --bin NAME` chooses the program to run, if there are several.
 - A static library that a shared one uses is compiled as position-independent code.
 - In exported files, `BUILD_SHARED_LIBS` and Conan's `shared` option choose the kind of library

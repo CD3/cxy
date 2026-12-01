@@ -474,3 +474,14 @@ ENTRY = '[configure.files.c]\ninput = "c.h.in"\noutput = "c.h"\ninto = "lib"\n'
 def test_configured_file_errors(extra, message):
     with pytest.raises(CxyError, match=message.replace(".", r"\.").replace("(", r"\(")):
         parse(PACKAGE + extra)
+
+
+def test_program_include():
+    manifest = parse(
+        '[package]\nname = "app"\nversion = "1.0"\n'
+        '[bin.app]\nsources = "src"\ninclude = "src/include"\n'
+        '[bin.tool]\nmain = "tools/tool.cpp"\ninclude = "tools/include"\n'
+    )
+    app, tool = manifest.components[1:]
+    assert (app.include, tool.include) == ("src/include", "tools/include")
+    assert "tools/include" in manifest.include_directories

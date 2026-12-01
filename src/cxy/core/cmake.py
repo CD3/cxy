@@ -232,6 +232,7 @@ def cmakelists(
         component = found.component
         exe, settings = component.target, component.settings
         src_dir = None if component.directory is None else path(component.directory)
+        include_dir = None if component.include is None else path(component.include)
         exe_links = links(component)
         if found.sources and src_dir is not None:
             # An object library lets the tests link the application's code without main().
@@ -239,6 +240,8 @@ def cmakelists(
             out += _call("add_library", [app, "OBJECT"], map(path, found.sources))
             out += _conditional_sources(found, app)
             out += _call("target_include_directories", [app, "PUBLIC", src_dir])
+            if include_dir is not None:
+                out += _call("target_include_directories", [app, "PUBLIC", include_dir])
             if exe in configured:
                 out += _call("target_include_directories", [app, "PUBLIC", configured[exe]])
             out += _call("target_compile_features", [app, "PUBLIC", standard])
@@ -257,6 +260,8 @@ def cmakelists(
         out += _call("add_executable", [exe], [path(found.main)])
         if src_dir is not None:
             out += _call("target_include_directories", [exe, "PRIVATE", src_dir])
+        if include_dir is not None:
+            out += _call("target_include_directories", [exe, "PRIVATE", include_dir])
         if exe in configured:
             out += _call("target_include_directories", [exe, "PRIVATE", configured[exe]])
         out += _call("target_compile_features", [exe, "PRIVATE", standard])

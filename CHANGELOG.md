@@ -17,6 +17,8 @@
   `PROJECT_NAME`, `PROJECT_VERSION` and its parts, and `CXY_VERSION` for the version with any
   suffix, such as `-rc1`. `[configure.values]` overrides them, and `cxy import` leaves out values
   that equal them. The generated `project()` call now has the version.
+- `[bin.NAME]` takes `include`, a directory of headers that the program's sources include.
+  `cxy import` writes it from a program's own include directories, rather than dropping them.
 - `cxy import --force` writes a `cxy.toml` even when cxy can't describe the project, for you to
   fix by hand.
 - `cxy install` builds the programs with optimizations and installs them to `~/.local`, or
@@ -69,6 +71,9 @@
 
 ### Fixed
 
+- `cxy import` reports the files in a build-tree include directory that no `configure_file`
+  call wrote, such as headers that `execute_process` copied there, even when a configured file
+  is there too. Before, one configured file hid the rest.
 - `cxy import` recognizes a definition with a quoted value that a Conan package gives, such as
   Boost's `BOOST_STACKTRACE_ADDR2LINE_LOCATION="/usr/bin/addr2line"`, rather than reporting it
   as a problem.
