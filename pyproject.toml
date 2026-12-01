@@ -36,6 +36,7 @@ dev = [
 
 [tool.ruff]
 line-length = 100
+extend-exclude = ["import-tests/reports"]  # agents' reports, kept as written
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]

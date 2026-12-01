@@ -296,7 +296,11 @@ class Provided:
     flags: frozenset[str] = frozenset()
 
     def provides(self, item: str) -> bool:
-        text = item.strip().strip('"')
+        text = item.strip()
+        # Quotes around the whole item, as around a path with spaces; not those that end a
+        # definition's value, such as -DLOCATION="/usr/bin".
+        if len(text) >= 2 and text[0] == text[-1] == '"':
+            text = text[1:-1]
         if text in self.flags or text.removeprefix("-D") in self.flags:
             return True
         if text.startswith("-framework"):

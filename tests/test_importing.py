@@ -436,20 +436,35 @@ def test_what_conan_does_not_provide(tmp_path):
     nodes = json.loads(output)
     nodes["graph"]["nodes"]["1"] = {
         "package_folder": str(package),
-        "cpp_info": {"root": {"system_libs": ["m"], "defines": ["FMT_SHARED"]}},
+        "cpp_info": {
+            "root": {
+                "system_libs": ["m"],
+                "defines": ["FMT_SHARED", 'LOCATION="/usr/bin/addr2line"'],
+            }
+        },
     }
     provided = importing.conan_provides(json.dumps(nodes))
     for item in (
         "-lm",
         "m.lib",
         "-DFMT_SHARED",
+        '-DLOCATION="/usr/bin/addr2line"',
+        'LOCATION="/usr/bin/addr2line"',
+        f'"{package}/lib/libfmt.a"',
         f"{package}/lib/libfmt.a",
         f"-L{package}/lib",
         f"-LIBPATH:{package}/lib",
         f"/LIBPATH:{package}/lib",
     ):
         assert provided.provides(item), item
-    for item in ("-fopenmp", "-lgomp", "gomp.lib", "/usr/lib/libgomp.so", f"-L{tmp_path}"):
+    for item in (
+        "-fopenmp",
+        "-lgomp",
+        "gomp.lib",
+        "/usr/lib/libgomp.so",
+        f"-L{tmp_path}",
+        '-DLOCATION="/usr/bin/other"',
+    ):
         assert not provided.provides(item), item
 
     write(tmp_path, {"lib/a.cpp": "", "src/main.cpp": ""})

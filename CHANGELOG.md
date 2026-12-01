@@ -66,3 +66,9 @@
   describes the project as it is, and never changes the project's layout, which "port"
   suggested. There is no `port` alias: run `cxy import` instead, with the same options. Its
   work directory is now `build/cxy/import`, so `build/cxy/port` can be deleted.
+
+### Fixed
+
+- `cxy import` recognizes a definition with a quoted value that a Conan package gives, such as
+  Boost's `BOOST_STACKTRACE_ADDR2LINE_LOCATION="/usr/bin/addr2line"`, rather than reporting it
+  as a problem.
