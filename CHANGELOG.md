@@ -71,6 +71,13 @@
 
 ### Fixed
 
+- `cxy import` writes the configured headers of header-only libraries, into the library, rather
+  than leaving out their `configure_file` calls and reporting the build-tree directory.
+- `cxy import` ignores spaces around the keys and values of a recipe's `default_options`
+  dictionary, as Conan does, so `{'boost/*:header_only ': ' True'}` no longer makes a
+  `cxy.toml` that cxy rejects.
+- `cxy import` leaves out include directories that don't exist, with a warning, rather than
+  reporting several include directories.
 - `cxy import` reports the files in a build-tree include directory that no `configure_file`
   call wrote, such as headers that `execute_process` copied there, even when a configured file
   is there too. Before, one configured file hid the rest.

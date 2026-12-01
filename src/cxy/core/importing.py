@@ -740,8 +740,9 @@ def _reference(require: str, findings: Findings) -> tuple[str, str] | None:
 
 
 def _option_list(value: Any) -> list[tuple[str, str]]:
+    # Conan ignores the spaces around keys and values, in both forms.
     if isinstance(value, Mapping):
-        return [(str(k), str(v)) for k, v in value.items()]
+        return [(str(k).strip(), str(v).strip()) for k, v in value.items()]
     if isinstance(value, str):
         value = [value]
     if isinstance(value, (list, tuple)):
@@ -836,7 +837,9 @@ def read_cmake(
     listing = build / _TARGETS_FILE
     if listing.is_file():
         listed = _json(listing)
-        targets = _with_interface_libraries(targets, listed, project_path)
+        targets = _with_interface_libraries(
+            targets, listed, project_path, lambda text: _below(text, build)
+        )
         targets = _with_conditions(targets, listed)
 
     mentions = False
@@ -994,7 +997,7 @@ def _target(data: Mapping[str, Any], project_path: Any, built: Any, below: Any) 
 
 
 def _with_interface_libraries(
-    targets: Sequence[Target], listing: Sequence[Mapping[str, Any]], project_path: Any
+    targets: Sequence[Target], listing: Sequence[Mapping[str, Any]], project_path: Any, below: Any
 ) -> list[Target]:
     """Add the project's interface libraries, and the links to them, from the hook's listing."""
     interfaces = {
@@ -1028,13 +1031,20 @@ def _with_interface_libraries(
             return found
 
         base = Path(entry["directory"])
-        includes = (project_path(item, base) for item in plain(entry["includes"]))
+        includes: list[str] = []
+        generated: list[str] = []
+        for item in plain(entry["includes"]):
+            if (relative := project_path(item, base)) is not None:
+                includes.append(relative)
+            elif (inside := below(str(base / item))) is not None:
+                generated.append(inside)  # Where configured headers go, for example.
         result.append(
             Target(
                 name=name,
                 kind="INTERFACE_LIBRARY",
                 languages=frozenset(),
-                includes=tuple(dict.fromkeys(i for i in includes if i is not None)),
+                includes=tuple(dict.fromkeys(includes)),
+                generated_includes=tuple(dict.fromkeys(generated)),
                 definitions=tuple(d.removeprefix("-D") for d in plain(entry["definitions"])),
                 flags=tuple(plain(entry["options"])),
                 link_flags=tuple(plain(entry["link_options"])),
@@ -1152,7 +1162,14 @@ def propose(
         version = "0.1.0"
 
     targets = []
+    missing: dict[str, list[str]] = {}
     for target in cmake.targets:
+        # An include directory that doesn't exist changes nothing, so it is no other directory.
+        absent = [i for i in target.includes if not (root / i).is_dir()]
+        if absent:
+            for include in absent:
+                missing.setdefault(include, []).append(target.name)
+            target = replace(target, includes=tuple(i for i in target.includes if i not in absent))
         if target.foreign:
             what = "is built from" if not target.sources else "compiles"
             findings.problems.append(
@@ -1165,6 +1182,12 @@ def propose(
         if "C" in target.languages:
             findings.problems.append(f"{target.name} compiles C, which cxy cannot build yet")
         targets.append(target)
+    for include, names in missing.items():
+        who = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+        findings.warnings.append(
+            f"{who} {'searches' if len(names) == 1 else 'search'} {include} for headers, which "
+            "doesn't exist, so cxy leaves it out"
+        )
 
     for target in targets:
         if target.unreadable:

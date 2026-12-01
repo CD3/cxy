@@ -1,6 +1,7 @@
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -57,7 +58,8 @@ def test_read_conanfile_py(tmp_path):
         dependency("zlib/1.3.1", direct=False),
         dependency("cmake/4.5.0", build=True),
         dependency("protobuf/5.27.0", build=True),
-        default_options={"boost/*:header_only": "True", "zlib/*:shared": "True"},
+        # Spaces as in libIntegrate's recipe, which Conan ignores.
+        default_options={"boost/*:header_only ": " True", "zlib/*:shared": "True"},
         name="demo",
         version="1.0",
     )
@@ -211,6 +213,30 @@ def test_program_include_directories(tmp_path):
         "unittests uses several include directories (testing/include, testing/more), but cxy "
         "gives a program one: testing/include"
     ]
+
+
+def test_include_directories_that_do_not_exist(tmp_path):
+    write(tmp_path, {"src/demo/a.hpp": "", "src/a.cpp": "", "testing/main.cpp": GTEST})
+    manifest, findings = propose(
+        tmp_path,
+        [
+            Target("demo_lib", "STATIC_LIBRARY", sources=("src/a.cpp",), includes=("src",)),
+            # As libIntegrate's tests, with a testing/include that isn't there.
+            Target(
+                "demo_tests",
+                "EXECUTABLE",
+                "demo_tests",
+                ("testing/main.cpp",),
+                includes=("src", "testing/include"),
+                links=("demo_lib",),
+            ),
+        ],
+    )
+    assert findings.problems == []
+    assert findings.warnings[0] == (
+        "demo_tests searches testing/include for headers, which doesn't exist, so cxy leaves it out"
+    )
+    assert manifest.layout.include == "src"
 
 
 def test_program_with_another_main_file(tmp_path):
@@ -1042,7 +1068,15 @@ def test_what_interface_libraries_cannot_pass_on(tmp_path):
 def test_interface_libraries_from_the_listing(tmp_path):
     def project_path(text, base=tmp_path):
         path = (base / text).resolve()
-        return path.relative_to(tmp_path).as_posix() if path.is_relative_to(tmp_path) else None
+        if not path.is_relative_to(tmp_path) or path.is_relative_to(build):
+            return None
+        return path.relative_to(tmp_path).as_posix()
+
+    build = tmp_path / "build"
+
+    def below(text):
+        path = Path(text).resolve()
+        return path.relative_to(build).as_posix() if path.is_relative_to(build) else None
 
     listing = [
         {
@@ -1050,7 +1084,11 @@ def test_interface_libraries_from_the_listing(tmp_path):
             "type": "INTERFACE_LIBRARY",
             "directory": str(tmp_path / "sub"),
             "links": ["fmt::fmt", "other"],
-            "includes": [f"$<BUILD_INTERFACE:{tmp_path}/sub/include>", "$<INSTALL_INTERFACE:x>"],
+            "includes": [
+                f"$<BUILD_INTERFACE:{tmp_path}/sub/include>",
+                f"$<BUILD_INTERFACE:{build}/sub/include>",
+                "$<INSTALL_INTERFACE:x>",
+            ],
             "definitions": ["-DA=1", "$<$<CONFIG:Debug>:B>"],
             "options": [],
             "link_options": ["-pthread"],
@@ -1071,9 +1109,12 @@ def test_interface_libraries_from_the_listing(tmp_path):
         [Target("core", "STATIC_LIBRARY", links=("other",)), Target("other", "STATIC_LIBRARY")],
         listing,
         project_path,
+        below,
     )
     assert core.links == ("other", "hdr") and other.links == ()
     assert (hdr.name, hdr.kind, hdr.includes) == ("hdr", "INTERFACE_LIBRARY", ("sub/include",))
+    # Its include directory in the build tree, for configured headers.
+    assert hdr.generated_includes == ("sub/include",)
     assert (hdr.definitions, hdr.link_flags, hdr.links) == (("A=1",), ("-pthread",), ("other",))
     assert hdr.unreadable == ("$<$<CONFIG:Debug>:B>",)
 
