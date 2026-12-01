@@ -143,10 +143,20 @@ into = "lib.core"
 
 ### Values
 
-- **Every variable is explicit.** Every variable that a template uses must be set in
-  `[configure.values]`, or in a `[when]` table, including `PROJECT_NAME` or `CMAKE_SYSTEM_NAME`.
-  Nothing comes from `[package]` or CMake. A template therefore configures the same in a managed
-  build and an export, and cxy can tell what it will write without running CMake.
+- **Every variable has a value in cxy.toml.** Every variable that a template uses must be set in
+  `[configure.values]`, or in a `[when]` table, or be one of the built-in values below. Nothing
+  else comes from CMake, such as `CMAKE_SYSTEM_NAME`. A template therefore configures the same in
+  a managed build and an export, and cxy can tell what it will write without running CMake.
+- **Built-in values.** cxy gives every template these, from `[package]`. A value in
+  `[configure.values]` or a `[when]` table overrides one.
+  - `PROJECT_NAME`, the package name.
+  - `PROJECT_VERSION`, and `PROJECT_VERSION_MAJOR`, `_MINOR`, `_PATCH` and `_TWEAK`: the numbers
+    that the version starts with, up to four, which the generated `project()` call gets as its
+    `VERSION`. Only the parts that the version has are set, so a template with
+    `@PROJECT_VERSION_PATCH@` and version `1.4` is an error, not an empty patch number. A version
+    that doesn't start with a number sets none of them, and `project()` gets no `VERSION`.
+  - `CXY_VERSION`, the version as written, with any suffix that CMake doesn't allow, such as
+    `-rc1`. The generated function sets it; `project()` sets the others.
 - **Types.** A value is a string, an integer or a boolean.
   - Strings are literal text. A `${` in one is escaped in the generated `set()`, so that a later
     pass with `substitute = "all"` sees it.
@@ -404,8 +414,10 @@ at all. `[configure]` is only for `configure_file`.
 ## Decisions
 
 1. **Names.** `[configure.files.NAME]` and `[configure.values]`.
-2. **Values.** Every variable a template uses is set explicitly. Nothing comes from `[package]` or
-   CMake, so there is no `project(VERSION)` or reserved name to decide.
+2. **Values.** Every variable a template uses has a value in cxy.toml. The package's name and
+   version are built in, as CMake's `PROJECT_NAME` and `PROJECT_VERSION` values, and as
+   `CXY_VERSION` for the whole version; `[configure.values]` overrides them. The generated
+   `project()` call gets the version.
 3. **Scope.** Values are local to a generated function, not set in the directory scope or a
    `block()`.
 4. **The real project.** Its second call fills in a variable whose name the first call built.

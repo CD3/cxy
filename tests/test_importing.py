@@ -345,14 +345,19 @@ def test_configure_file_calls(tmp_path):
 
 def test_configure_file_in_place(tmp_path):
     write(tmp_path, {"include/demo/a.hpp": "", "lib/a.cpp": "", "cmake/version.h.in": ""})
-    (tmp_path / "cmake/version.h.in").write_text('"@@PROJECT_NAME@_FULL_VERSION@"\n')
+    (tmp_path / "cmake/version.h.in").write_text(
+        '"@@PROJECT_NAME@_FULL_VERSION@" @PROJECT_VERSION@\n'
+    )
     build = tmp_path / "build"
     # The file on disk is what the second call wrote, not what it read.
     write(build, {"gen/demo/version.h": '"1.4.9-r3"\n'})
     header = build / "gen/demo/version.h"
     calls = (
         ConfigureCall(
-            str(tmp_path / "cmake/version.h.in"), str(header), ("@ONLY",), {"PROJECT_NAME": "Demo"}
+            str(tmp_path / "cmake/version.h.in"),
+            str(header),
+            ("@ONLY",),
+            {"PROJECT_NAME": "Demo", "PROJECT_VERSION": "1.0"},
         ),
         ConfigureCall(str(header), str(header), ("@ONLY",), {"Demo_FULL_VERSION": "1.4.9-r3"}),
     )
@@ -370,6 +375,7 @@ def test_configure_file_in_place(tmp_path):
     text = importing.propose(tmp_path, RECIPE, cmake, findings, build=build)
     assert findings.problems == []
     manifest = manifests.parse(text)
+    # PROJECT_VERSION is the built-in value, but cxy names the package demo, not Demo.
     assert manifest.configure_values == {
         "PROJECT_NAME": "Demo",
         "Demo_FULL_VERSION": "1.4.9-r3",

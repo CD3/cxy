@@ -238,7 +238,6 @@ declared in `[configure.files.NAME]`, with the values it uses in `[configure.val
 
 ```toml
 [configure.values]
-VERSION = "1.4.0"
 LOGGING = true                         # 1, for #cmakedefine01 or #if
 CONFIG_DIR = "~/.config/demo"
 
@@ -255,9 +254,13 @@ substitute = "at"                      # @VAR@ only, the default; "all" for ${VA
 
 - The output goes in the build tree, never the project, so Debug and Release builds each have
   their own.
-- Every variable that a template uses must be in `[configure.values]`, even `PROJECT_NAME`: cxy
-  checks, since CMake would quietly write nothing. The values are local to the configuring, so
-  they change nothing else in the build.
+- Every variable that a template uses must be in `[configure.values]`, or be one of the
+  built-in values from `[package]`: cxy checks, since CMake would quietly write nothing. The
+  values are local to the configuring, so they change nothing else in the build.
+- The built-in values are `PROJECT_NAME`, `PROJECT_VERSION` and its parts
+  (`PROJECT_VERSION_MAJOR`, `_MINOR`, `_PATCH`, `_TWEAK`), as CMake's `project()` sets them, and
+  `CXY_VERSION`, the version as written. For version `1.4.0-rc1`, `PROJECT_VERSION` is `1.4.0`
+  and `CXY_VERSION` is `1.4.0-rc1`. A value in `[configure.values]` replaces a built-in one.
 - A template must not be named like C++, such as `version.h`, since cxy would also compile,
   format or lint it. `version.h.in` or `version.h.cmake` is fine.
 - Configured sources, and files configured only on some platforms, aren't supported yet.

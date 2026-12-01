@@ -612,6 +612,7 @@ def test_configured_files():
     assert (
         "function(cxy_configure_files)\n"
         "  # cmake-lint: disable=C0103\n"
+        '  set(CXY_VERSION "1.0")\n'
         '  set(PROJECT_NAME "Demo")\n'
         '  set(PATTERN "\\${HOME}")\n'
         "  configure_file(\n"
@@ -633,6 +634,7 @@ def test_configured_files():
         "cxy_configure_files()\n"
     ) in managed
     assert "set(DIR" not in managed
+    assert "project(app VERSION 1.0 LANGUAGES CXX)" in managed
     assert managed.index("cxy_configure_files()") < managed.index("add_library(app_lib")
     assert f'target_include_directories(app_lib PUBLIC "{binary}/app_lib")' in managed
     # Tests that link the program's objects see its configured headers too.

@@ -283,7 +283,7 @@ Windows needs: `cxy add --when windows wil` writes it.
 ## 6. Configured files
 
 Many projects have a header with the version, made from a template. A template is a file with
-`@NAME@` where a value goes, and cxy gives it the values you set:
+`@NAME@` where a value goes:
 
 ```
 hello/
@@ -301,7 +301,8 @@ hello/
 ```c
 #pragma once
 
-#define HELLO_VERSION "@VERSION@"
+#define HELLO_VERSION "@CXY_VERSION@"
+#define HELLO_VERSION_MAJOR @PROJECT_VERSION_MAJOR@
 ```
 
 That is `include/hello/version.h.in`, and `src/main.cpp` uses it with
@@ -312,20 +313,19 @@ That is `include/hello/version.h.in`, and `src/main.cpp` uses it with
 name = "hello"
 version = "0.1.0"
 
-[configure.values]
-VERSION = "0.1.0"
-
 [configure.files.version]
 input = "include/hello/version.h.in"
 output = "hello/version.h"
 into = "lib"
 ```
 
-Example 1's project plus one template and two tables. `[configure.values]` has a value for every
-variable that the template uses. cxy checks, and nothing is taken from `[package]`, so
-`VERSION` repeats the version. `[configure.files.version]` says where the template is, where its
-output goes in the build tree, which is what `#include` uses, and which component has it in its
-include directories. `into = "lib"` is the library, and the program that uses the library sees
+Example 1's project plus one template and one table. The version comes from `[package]`:
+`CXY_VERSION` is the version as written, and `PROJECT_VERSION` and its parts, such as
+`PROJECT_VERSION_MAJOR`, are what CMake's `project()` takes, without a suffix such as `-rc1`.
+`PROJECT_NAME` is the package name. Other variables need a value in `[configure.values]`, such as
+`LOGGING = true`, and cxy checks that every variable has one. `[configure.files.version]` says
+where the template is, where its output goes in the build tree, which is what `#include` uses,
+and which component has it in its include directories. `into = "lib"` is the library, and the program that uses the library sees
 it too. The output is never in your project, and the template is not compiled, since it has no
 C++ suffix.
 
@@ -347,7 +347,6 @@ name = "hello"
 version = "0.1.0"
 
 [configure.values]
-PROJECT_NAME = "hello"
 hello_FULL_VERSION = "0.1.0"
 
 [configure.files.version-template]

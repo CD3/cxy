@@ -125,3 +125,31 @@ def test_check_files(tmp_path):
     write(tmp_path, {"cmake/version.h.in": "", "include/app/version.h": ""})
     with pytest.raises(CxyError, match=r"would find include/app/version\.h in the project"):
         configuring.check(tmp_path, manifest, resolved=True)
+
+
+def test_builtins():
+    assert configuring.builtins("app", "1.4.9-rc1") == {
+        "PROJECT_NAME": "app",
+        "CXY_VERSION": "1.4.9-rc1",
+        "PROJECT_VERSION": "1.4.9",
+        "PROJECT_VERSION_MAJOR": "1",
+        "PROJECT_VERSION_MINOR": "4",
+        "PROJECT_VERSION_PATCH": "9",
+    }
+    assert configuring.builtins("app", "nightly") == {
+        "PROJECT_NAME": "app",
+        "CXY_VERSION": "nightly",
+    }
+
+
+def test_check_builtins(tmp_path):
+    entry = '[configure.files.c]\ninput = "c.h.in"\noutput = "c.h"\ninto = "lib"\n'
+    write(tmp_path, {"c.h.in": "@PROJECT_NAME@ @PROJECT_VERSION_MINOR@ @CXY_VERSION@"})
+    configuring.check(tmp_path, parse(PACKAGE + entry), resolved=True)
+    # Only the parts that the version has: 1.0 has no patch number.
+    write(tmp_path, {"c.h.in": "@PROJECT_VERSION_PATCH@"})
+    with pytest.raises(CxyError, match="uses PROJECT_VERSION_PATCH"):
+        configuring.check(tmp_path, parse(PACKAGE + entry), resolved=True)
+    # [configure.values] overrides them.
+    manifest = parse(PACKAGE + entry + '[configure.values]\nPROJECT_NAME = "Demo"\n')
+    assert configuring.values(manifest)["PROJECT_NAME"] == "Demo"

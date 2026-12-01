@@ -13,6 +13,10 @@
   `configure_file` calls, which a hook records with their values as CMake configures, and
   reports other headers that a project includes from its build tree, rather than leaving them
   out silently. A second call that configures a file in place reads the first one's output.
+- Templates get the package's name and version without `[configure.values]`, as
+  `PROJECT_NAME`, `PROJECT_VERSION` and its parts, and `CXY_VERSION` for the version with any
+  suffix, such as `-rc1`. `[configure.values]` overrides them, and `cxy import` leaves out values
+  that equal them. The generated `project()` call now has the version.
 - `cxy import --force` writes a `cxy.toml` even when cxy can't describe the project, for you to
   fix by hand.
 - `cxy install` builds the programs with optimizations and installs them to `~/.local`, or

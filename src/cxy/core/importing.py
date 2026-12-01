@@ -1230,7 +1230,18 @@ def propose(
     document = _document(name, version, std, recipe, layout)
     for section, named in tables.items():
         document[section] = named
-    _carry_configured(root, build, cmake, targets, mapped, tables, document, configured, findings)
+    _carry_configured(
+        root,
+        build,
+        cmake,
+        targets,
+        mapped,
+        tables,
+        document,
+        configured,
+        findings,
+        configuring.builtins(name, version),
+    )
     try:
         manifest = manifests.parse(tomlkit.dumps(document))
     except CxyError as error:
@@ -1453,11 +1464,13 @@ def _carry_configured(
     document: tomlkit.TOMLDocument,
     configured: Sequence[str],
     findings: Findings,
+    builtins: Mapping[str, str],
 ) -> None:
     """Write [configure] for the project's configure_file calls, and report the directories in
     the build tree that targets search for headers that the calls don't account for.
 
-    ``configured`` holds the outputs that the cxy.toml being updated configures.
+    ``configured`` holds the outputs that the cxy.toml being updated configures, and
+    ``builtins`` the values that cxy gives templates, which [configure.values] needn't repeat.
     """
     searching: dict[str, list[Target]] = {}
     for target in targets:
@@ -1608,6 +1621,7 @@ def _carry_configured(
         )
     if not files:
         return
+    values = {k: v for k, v in values.items() if builtins.get(k) != v}
     configure = tomlkit.table(is_super_table=True)
     if values:
         configure["values"] = values

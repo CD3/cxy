@@ -23,6 +23,38 @@ _DEFINE = re.compile(r"#([ \t]*)cmakedefine(01)?[ \t]+([A-Za-z_0-9]*)")
 _FALSE = {"", "0", "OFF", "FALSE", "N", "NO", "IGNORE", "NOTFOUND"}
 
 
+_CMAKE_VERSION = re.compile(r"(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:\.(\d+))?")
+
+
+def cmake_version(version: str) -> str | None:
+    """The part of a package version that CMake's project(VERSION) takes: up to four numbers,
+    so 1.4 of 1.4-rc1. None if the version doesn't start with a number."""
+    match = _CMAKE_VERSION.match(version)
+    return None if match is None else match[0]
+
+
+def builtins(name: str, version: str) -> dict[str, str]:
+    """The values that templates get without [configure.values], which can override them.
+
+    PROJECT_NAME and the PROJECT_VERSION ones are what project() sets in the CMakeLists.txt that
+    cxy writes, with only the parts that the version has. CXY_VERSION is the version as written,
+    with any suffix that CMake doesn't allow, such as -rc1.
+    """
+    values = {"PROJECT_NAME": name, "CXY_VERSION": version}
+    numbers = cmake_version(version)
+    if numbers is not None:
+        values["PROJECT_VERSION"] = numbers
+        parts = ("MAJOR", "MINOR", "PATCH", "TWEAK")
+        for part, number in zip(parts, numbers.split("."), strict=False):
+            values[f"PROJECT_VERSION_{part}"] = number
+    return values
+
+
+def values(manifest: Manifest) -> dict[str, str]:
+    """The values that templates get: the built-in ones, and [configure.values] over them."""
+    return {**builtins(manifest.name, manifest.version), **manifest.configure_values}
+
+
 def directory(manifest: Manifest, entry: ConfiguredFile) -> str:
     """The directory of an entry's output, relative to the build tree: the target's for one
     that a component gets, or the entry's own for an intermediate."""
@@ -55,11 +87,11 @@ def check(root: Path, manifest: Manifest, *, resolved: bool) -> None:
     counts as set, and only the templates in the project are checked.
     """
     declared = manifest.declared or manifest
-    anywhere = set(declared.configure_values)
+    anywhere = set(values(declared))
     for conditional in declared.when:
         anywhere.update(conditional.values)
-    values = manifest.configure_values
-    needed = set(values) if resolved else anywhere
+    given = values(manifest)
+    needed = set(given) if resolved else anywhere
     by_where = {c.where: c for c in manifest.components}
     performed: dict[str, str] = {}
     for entry in manifest.configured_files:
@@ -76,7 +108,7 @@ def check(root: Path, manifest: Manifest, *, resolved: bool) -> None:
             continue
         _check_references(entry, source, text, needed, anywhere)
         if resolved:
-            performed[entry.name] = perform(entry, text, values)
+            performed[entry.name] = perform(entry, text, given)
         if entry.into is not None:
             component = by_where[entry.into]
             for include in dict.fromkeys(
