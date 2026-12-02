@@ -25,7 +25,7 @@ _CONAN_NAME = re.compile(r"[a-z0-9_][a-z0-9_+.-]+")
 _DEFINE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(=.*)?", re.DOTALL)
 _BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
 _SYSTEM_LIBRARY = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.+-]*")
-LIBRARY_KEYS = frozenset({"defines", "flags", "system-libs"})
+LIBRARY_KEYS = frozenset({"defines", "flags", "system-libs", "openmp"})
 """The settings of a library, as of anything else that compiles."""
 PROGRAM_KEYS = LIBRARY_KEYS | {"link-flags"}
 """The settings of a program, or of everything, which is also linked."""
@@ -71,6 +71,9 @@ class Settings:
     """Linker options, passed as they are. Only programs, and everything, have them."""
     system_libs: tuple[str, ...] = ()
     """Libraries of the system to link, such as ws2_32 or dl."""
+    openmp: bool = False
+    """Whether it compiles and links with OpenMP, which comes with the compiler. A library's
+    passes on to whatever uses it."""
 
     def __bool__(self) -> bool:
         return any(getattr(self, f.name) for f in fields(self) if f.name != "shared")
@@ -195,6 +198,9 @@ class Manifest:
     name: str
     version: str
     std: int = 20
+    extensions: bool = False
+    """Whether the compiler's extensions are on, as with std = "gnu20": -std=gnu++20 rather than
+    -std=c++20 with GCC and Clang. MSVC has no such mode."""
     dependencies: tuple[Dependency, ...] = ()
     dev_dependencies: tuple[Dependency, ...] = ()
     overrides: Mapping[str, str] = field(default_factory=dict)
@@ -284,6 +290,11 @@ class Manifest:
         return result
 
     @property
+    def cppstd(self) -> str:
+        """The standard as Conan's compiler.cppstd spells it, such as 20 or gnu20."""
+        return f"gnu{self.std}" if self.extensions else str(self.std)
+
+    @property
     def components(self) -> tuple[Component, ...]:
         """The libraries, then the programs."""
         layout = self.layout
@@ -297,6 +308,7 @@ class Manifest:
                     self.library.defines,
                     self.library.flags,
                     system_libs=self.library.system_libs,
+                    openmp=self.library.openmp,
                 ),
                 shared=self.library.shared,
             ),
@@ -319,6 +331,21 @@ class Manifest:
         components = self.components
         public = (c.include for c in components if c.include is not None)
         return (*public, *(c.directory for c in components if c.directory is not None))
+
+
+def _standard(value: Any) -> tuple[int, bool]:
+    """package.std: a number for standard C++, or gnu and a number for the GNU dialect."""
+    text = value if isinstance(value, str) else None
+    number = value.removeprefix("gnu") if text is not None else value
+    if text is not None and text.startswith("gnu") and number.isdigit():
+        number = int(number)
+    if isinstance(number, int) and not isinstance(number, bool) and number in STANDARDS:
+        return number, text is not None
+    listed = ", ".join(map(str, STANDARDS))
+    raise CxyError(
+        f'package.std must be one of {listed}, or "gnu" and one of them, such as "gnu20" for '
+        "GCC's and Clang's extensions"
+    )
 
 
 def load(path: Path) -> Manifest:
@@ -356,9 +383,7 @@ def parse(text: str) -> Manifest:
     _known(package, {"name", "version", "std"}, "[package]")
     name = _string(package.get("name"), "package.name")
     check_name(name)
-    std = package.get("std", 20)
-    if isinstance(std, bool) or std not in STANDARDS:
-        raise CxyError(f"package.std must be one of {', '.join(map(str, STANDARDS))}")
+    std, extensions = _standard(package.get("std", 20))
 
     dependencies = _dependencies(data, "dependencies")
     dev_dependencies = _dependencies(data, "dev-dependencies")
@@ -382,6 +407,7 @@ def parse(text: str) -> Manifest:
         name=name,
         version=_string(package.get("version"), "package.version"),
         std=std,
+        extensions=extensions,
         dependencies=dependencies,
         dev_dependencies=dev_dependencies,
         overrides=overrides,
@@ -490,7 +516,8 @@ def _settings(
             raise CxyError(
                 f"{where}.system-libs: {library!r} is not the name of a library, such as ws2_32"
             )
-    return Settings(defines, flags, link_flags, tuple(dict.fromkeys(system_libs)))
+    openmp = _boolean(table.get("openmp", False), f"{where}.openmp")
+    return Settings(defines, flags, link_flags, tuple(dict.fromkeys(system_libs)), openmp)
 
 
 def _library_name(text: str) -> str | None:
@@ -513,6 +540,7 @@ def _added(settings: Any, extra: Settings | None) -> Any:
         flags=(*settings.flags, *extra.flags),
         link_flags=(*settings.link_flags, *extra.link_flags),
         system_libs=tuple(dict.fromkeys((*settings.system_libs, *extra.system_libs))),
+        openmp=settings.openmp or extra.openmp,
     )
 
 

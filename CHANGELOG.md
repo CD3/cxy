@@ -19,6 +19,15 @@
   that equal them. The generated `project()` call now has the version.
 - `[bin.NAME]` takes `include`, a directory of headers that the program's sources include.
   `cxy import` writes it from a program's own include directories, rather than dropping them.
+- `openmp = true` in `[build]`, `[lib]`, `[bin]`, their named and `[when]` forms, compiles
+  and links with the compiler's OpenMP through CMake's `FindOpenMP`, and a library passes it on.
+  `cxy import` writes it for targets that link `OpenMP::OpenMP_CXX`, also through
+  `$<TARGET_EXISTS:...>` or a find_package in a subdirectory, rather than reporting `-fopenmp`
+  and `libgomp` as problems.
+- `std = "gnu20"` and the like compile with GCC's and Clang's extensions, as `-std=gnu++20`,
+  and Conan builds the dependencies with `compiler.cppstd=gnu20`. `cxy import` writes it for
+  projects that compile that way, as CMake does by default, since code can behave differently
+  in the two dialects.
 - `cxy import --force` writes a `cxy.toml` even when cxy can't describe the project, for you to
   fix by hand.
 - `cxy install` builds the programs with optimizations and installs them to `~/.local`, or

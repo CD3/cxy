@@ -533,7 +533,7 @@ def _conan_arguments(project: Project, options: BuildOptions) -> list[str]:
     return [
         f"--profile:all={options.profile}",
         f"--settings:host=build_type={options.build_type}",
-        f"--settings:host=compiler.cppstd={project.manifest.std}",
+        f"--settings:host=compiler.cppstd={project.manifest.cppstd}",
         "-vverbose" if options.verbose else "-vwarning",
     ]
 
@@ -675,7 +675,7 @@ def host_settings(project: Project, options: BuildOptions, directory: Path) -> d
         options.profile,
         _conan_config(options.profile),
         options.build_type,
-        project.manifest.std,
+        project.manifest.cppstd,
         tools.identity("conan"),
     )
     if not options.refresh and stamp.is_current(path):
@@ -741,7 +741,7 @@ def _install(project: Project, options: BuildOptions, directory: Path) -> dict[s
             conan.conanfile(project.manifest),
             options.profile,
             _conan_config(options.profile),
-            project.manifest.std,
+            project.manifest.cppstd,
             tools.identity("conan"),
             lock_path.read_text(encoding="utf-8") if lock_path.exists() else None,
         )

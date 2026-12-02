@@ -20,6 +20,7 @@ import tomlkit
 
 from cxy.core import closure, configuring, genex, imported, merging, pipeline, testing, tools
 from cxy.core import manifest as manifests
+from cxy.core.cmake import OPENMP
 from cxy.core.errors import CxyError
 from cxy.core.filetypes import is_cpp
 from cxy.core.manifest import STANDARDS, ConfiguredFile, Kind, Layout, Manifest, OptionValue
@@ -82,8 +83,31 @@ if(NOT _cxy_import_listing)
     set(${out} "${value}" PARENT_SCOPE)
   endfunction()
 
+  # The imported targets that a directory sees: its own, and those of the directories above
+  # it. An imported target that find_package makes in a subdirectory is visible only there.
+  function(_cxy_import_visible out directory)
+    set(visible "")
+    while(directory)
+      get_property(imported DIRECTORY "${directory}" PROPERTY IMPORTED_TARGETS)
+      list(APPEND visible ${imported})
+      get_property(directory DIRECTORY "${directory}" PROPERTY PARENT_DIRECTORY)
+    endwhile()
+    set(${out} "${visible}" PARENT_SCOPE)
+  endfunction()
+
+  # Whether a name is a target where a directory's targets are.
+  function(_cxy_import_is_target out name visible)
+    list(FIND visible "${name}" index)
+    if(TARGET "${name}" OR NOT index EQUAL -1)
+      set(${out} TRUE PARENT_SCOPE)
+    else()
+      set(${out} FALSE PARENT_SCOPE)
+    endif()
+  endfunction()
+
   # The targets that a target links, by their real names.
-  function(_cxy_import_links out target type)
+  function(_cxy_import_links out target type directory)
+    _cxy_import_visible(visible "${directory}")
     if(type STREQUAL "INTERFACE_LIBRARY")
       _cxy_import_property(items "${target}" INTERFACE_LINK_LIBRARIES)
     else()
@@ -94,10 +118,28 @@ if(NOT _cxy_import_listing)
       if(item MATCHES "^\\$<(BUILD_INTERFACE|BUILD_LOCAL_INTERFACE|LINK_ONLY):([^<>]*)>$")
         set(item "${CMAKE_MATCH_2}")
       endif()
-      if(NOT item STREQUAL "" AND TARGET "${item}")
-        get_target_property(aliased "${item}" ALIASED_TARGET)
-        if(NOT aliased STREQUAL "aliased-NOTFOUND")
-          set(item "${aliased}")
+      # Optional dependencies: what the build would link, since the targets are all known.
+      if(item MATCHES "^\\$<TARGET_NAME_IF_EXISTS:([^<>]*)>$")
+        set(item "${CMAKE_MATCH_1}")
+      elseif(item MATCHES "^\\$<\\$<TARGET_EXISTS:([^<>]*)>:([^<>]*)>$")
+        set(linked "${CMAKE_MATCH_2}")
+        _cxy_import_is_target(exists "${CMAKE_MATCH_1}" "${visible}")
+        if(exists)
+          set(item "${linked}")
+        else()
+          set(item "")
+        endif()
+      endif()
+      if(item STREQUAL "")
+        continue()
+      endif()
+      _cxy_import_is_target(exists "${item}" "${visible}")
+      if(exists)
+        if(TARGET "${item}")
+          get_target_property(aliased "${item}" ALIASED_TARGET)
+          if(NOT aliased STREQUAL "aliased-NOTFOUND")
+            set(item "${aliased}")
+          endif()
         endif()
         list(APPEND links "${item}")
       endif()
@@ -116,7 +158,7 @@ if(NOT _cxy_import_listing)
       get_property(targets DIRECTORY "${directory}" PROPERTY BUILDSYSTEM_TARGETS)
       foreach(target IN LISTS targets)
         get_target_property(type "${target}" TYPE)
-        _cxy_import_links(links "${target}" "${type}")
+        _cxy_import_links(links "${target}" "${type}" "${directory}")
         _cxy_import_array(links ${links})
         _cxy_import_quote(name "${target}")
         _cxy_import_quote(kind "${type}")
@@ -285,6 +327,11 @@ class Target:
 
     standard: int | None = None
     standard_is_explicit: bool = False
+    extensions: bool | None = None
+    """Whether it compiles with -std=gnu++NN rather than -std=c++NN; None if the compile
+    command shows neither, as with MSVC."""
+    openmp: bool = False
+    """Whether it links CMake's OpenMP::OpenMP_CXX itself."""
     """Whether the project chose the standard for this target, rather than a variable."""
 
 
@@ -903,6 +950,10 @@ def _built(text: str, build: Path) -> bool:
     return not path.is_absolute() or path.resolve().is_relative_to(build.resolve())
 
 
+_STD_FLAG = re.compile(r"(?:^|\s)-std=(gnu|c)\+\+\w+")
+"""The flag that CMake adds for the C++ standard, with GCC and Clang, and its dialect."""
+
+
 def _below(text: str, build: Path) -> str | None:
     """A path relative to the build tree, if it is in it."""
     path = Path(text).resolve()
@@ -944,6 +995,7 @@ def _target(data: Mapping[str, Any], project_path: Any, built: Any, below: Any) 
     inherited: dict[str, None] = {}
     standard = None
     explicit = False
+    extensions = None
     for group in groups:
         for include in group.get("includes", []):
             relative = None if include.get("isSystem") else project_path(include["path"])
@@ -957,6 +1009,11 @@ def _target(data: Mapping[str, Any], project_path: Any, built: Any, below: Any) 
             elif definition.get("backtrace") is not None:
                 inherited["-D" + definition["define"]] = None
         for fragment in group.get("compileCommandFragments", []):
+            dialect = _STD_FLAG.search(fragment["fragment"])
+            if dialect is not None and group.get("language") == "CXX":
+                extensions = dialect[1] == "gnu"
+                if dialect[0].strip() == fragment["fragment"].strip():
+                    continue  # package.std says it.
             # Those without a backtrace come from variables such as CMAKE_CXX_FLAGS.
             if own(fragment.get("backtrace"), _OPTION_COMMANDS):
                 flags[fragment["fragment"]] = None
@@ -993,6 +1050,7 @@ def _target(data: Mapping[str, Any], project_path: Any, built: Any, below: Any) 
         inherited=tuple(inherited),
         standard=standard,
         standard_is_explicit=explicit,
+        extensions=extensions,
     )
 
 
@@ -1007,12 +1065,19 @@ def _with_interface_libraries(
     }
     known = {target.name for target in targets} | set(interfaces)
     links = {entry["name"]: [n for n in entry["links"] if n in known] for entry in listing}
+    openmp = {entry["name"] for entry in listing if OPENMP in entry["links"]}
     result = []
     for target in targets:
         if target.name in interfaces:  # One with sources, which are headers.
             continue
         added = [n for n in links.get(target.name, []) if n in interfaces]
-        result.append(replace(target, links=tuple(dict.fromkeys((*target.links, *added)))))
+        result.append(
+            replace(
+                target,
+                links=tuple(dict.fromkeys((*target.links, *added))),
+                openmp=target.name in openmp,
+            )
+        )
     for name, entry in interfaces.items():
         unreadable: list[str] = []
 
@@ -1050,6 +1115,7 @@ def _with_interface_libraries(
                 link_flags=tuple(plain(entry["link_options"])),
                 links=tuple(links[name]),
                 unreadable=tuple(unreadable),
+                openmp=name in openmp,
             )
         )
     return result
@@ -1244,6 +1310,9 @@ def propose(
                     tables["bin"] = {program_name: table}
             mapped.append(Mapped(program, Kind.PROGRAM, program_name, uses))
     std = _standard(cmake, [*(m.target for m in mapped), *tests], findings)
+    std_value: int | str = std
+    if _extensions([*(m.target for m in mapped), *tests], findings):
+        std_value = f"gnu{std}"
     for item in mapped:
         if item.kind is Kind.PROGRAM and item.target.file_name:
             built = PurePosixPath(item.target.file_name).stem
@@ -1255,7 +1324,7 @@ def propose(
             f"CMake options are not used; cxy builds as with these values: {listed}"
         )
 
-    document = _document(name, version, std, recipe, layout)
+    document = _document(name, version, std_value, recipe, layout)
     for section, named in tables.items():
         document[section] = named
     _carry_configured(
@@ -1293,7 +1362,9 @@ def propose(
     objects = {f.component.name for f in sources.programs if f.sources}
     named = {(section, name) for section, table in tables.items() for name in table}
     _carry_settings(project, mapped, tests, objects, document, named, findings)
-    _check_inherited([t for t in targets if t.sources], provided or Provided(), findings)
+    _check_inherited(
+        [t for t in targets if t.sources], provided or Provided(), _openmp_users(targets), findings
+    )
     text = tomlkit.dumps(document)
     try:
         manifests.parse(text)
@@ -1833,8 +1904,20 @@ def _standard(cmake: CMakeProject, targets: Sequence[Target], findings: Findings
     return std
 
 
+def _extensions(targets: Sequence[Target], findings: Findings) -> bool:
+    """Whether the project compiles in the GNU dialect, as CMake does unless told otherwise."""
+    gnu = [t.name for t in targets if t.extensions is True]
+    strict = [t.name for t in targets if t.extensions is False]
+    if gnu and strict:
+        findings.warnings.append(
+            f"{', '.join(gnu)} {'compiles' if len(gnu) == 1 else 'compile'} with the GNU dialect "
+            f"of C++, but {', '.join(strict)} without it; cxy compiles everything with it"
+        )
+    return bool(gnu)
+
+
 def _document(
-    name: str, version: str, std: int, recipe: Recipe, layout: Mapping[str, str]
+    name: str, version: str, std: int | str, recipe: Recipe, layout: Mapping[str, str]
 ) -> tomlkit.TOMLDocument:
     document = tomlkit.document()
     document["package"] = {"name": name, "version": version, "std": std}
@@ -2067,8 +2150,23 @@ def _carry_settings(
         else:
             findings.warnings.append(f"{message}; nothing they compile uses it, so it is left out")
 
+    # OpenMP, in [build] if everything links it, or if only the tests do, since cxy has no
+    # settings for the tests alone. A library passes it on, so a test that uses one has it.
+    build_openmp = all(t.openmp for t in everything)
+    libraries_openmp = any(i.target.openmp for i in mapped if i.kind is Kind.LIBRARY)
+    testing = [t.name for t in tests if t.openmp]
+    if testing and not build_openmp and not libraries_openmp:
+        build_openmp = True
+        findings.warnings.append(
+            f"only {_some(testing)} {'links' if len(testing) == 1 else 'link'} OpenMP, but "
+            "cxy has no settings for the tests alone, so everything is built with it"
+        )
+
     def settings(
-        item_defines: list[str], item_flags: list[str], item_link_flags: list[str]
+        item_defines: list[str],
+        item_flags: list[str],
+        item_link_flags: list[str],
+        openmp: bool = False,
     ) -> dict[str, Any]:
         table: dict[str, Any] = {}
         if item_defines:
@@ -2077,13 +2175,20 @@ def _carry_settings(
             table["flags"] = item_flags
         if item_link_flags:
             table["link-flags"] = item_link_flags
+        if openmp:
+            table["openmp"] = True
         return table
 
-    if table := settings(build_defines, build_flags, build_link_flags):
+    if table := settings(build_defines, build_flags, build_link_flags, build_openmp):
         document["build"] = table
     for item in mapped:
         name = item.target.name
-        table = settings(defines[name], flags[name], link_flags.get(name, []))
+        table = settings(
+            defines[name],
+            flags[name],
+            link_flags.get(name, []),
+            item.target.openmp and not build_openmp,
+        )
         section = "lib" if item.kind is Kind.LIBRARY else "bin"
         if (section, item.name) in named:
             existing: Any = document[section]
@@ -2160,11 +2265,48 @@ def _carry_conditions(
     document["when"] = tables
 
 
-def _check_inherited(targets: Sequence[Target], provided: Provided, findings: Findings) -> None:
-    """Report what targets get from somewhere other than Conan, such as CMake's find modules."""
+_OPENMP_ITEM = re.compile(
+    r"-f?openmp(=\S+)?|/openmp(:\S+)?|-Xclang -fopenmp|-qopenmp|-l(gomp|omp|iomp5)"
+    r"|.*[/\\](lib)?(gomp|omp|iomp5|vcomp\w*)\.(so[.\d]*|a|dylib|lib)"
+    # libgomp needs threads, which FindOpenMP links too.
+    r"|-pthread|-lpthread|.*[/\\]libpthread\.(so[.\d]*|a)"
+)
+"""What CMake's OpenMP::OpenMP_CXX gives a target, with GCC, Clang and MSVC."""
+
+
+def _openmp_users(targets: Sequence[Target]) -> set[str]:
+    """The targets that link OpenMP, themselves or through the project's libraries."""
+    by_name = {target.name: target for target in targets}
+    users: set[str] = set()
+
+    def uses(target: Target, visiting: frozenset[str] = frozenset()) -> bool:
+        if target.openmp or target.name in users:
+            return True
+        return any(
+            uses(by_name[link], visiting | {target.name})
+            for link in target.links
+            if link in by_name and link not in visiting
+        )
+
+    for target in targets:
+        if uses(target):
+            users.add(target.name)
+    return users
+
+
+def _check_inherited(
+    targets: Sequence[Target], provided: Provided, openmp: Set[str], findings: Findings
+) -> None:
+    """Report what targets get from somewhere other than Conan, such as CMake's find modules,
+    apart from what OpenMP gives those in ``openmp``, which cxy links with openmp = true."""
     groups: dict[tuple[str, ...], list[str]] = {}
     for target in targets:
-        items = tuple(item for item in target.inherited if not provided.provides(item))
+        items = tuple(
+            item
+            for item in target.inherited
+            if not provided.provides(item)
+            and not (target.name in openmp and _OPENMP_ITEM.fullmatch(item.strip().strip('"')))
+        )
         if items:
             groups.setdefault(items, []).append(target.name)
     for items, names in groups.items():

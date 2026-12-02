@@ -1097,3 +1097,36 @@ def test_install(tmp_path):
     run = subprocess.run([program], capture_output=True, text=True)
     assert run.returncode == 0, run.stderr
     assert run.stdout.strip() == "Hello, world!"
+
+
+OPENMP_MAIN = """\
+#include <cstdio>
+#include <omp.h>
+
+int main() {
+  long sum = 0;
+#pragma omp parallel for reduction(+ : sum)
+  for (int i = 1; i <= 100; ++i) {
+    sum += i;
+  }
+  std::printf("%ld %d\\n", sum, omp_get_max_threads() >= 1);
+}
+"""
+
+
+@pytest.mark.e2e
+@pytest.mark.skipif(sys.platform == "darwin", reason="Apple's Clang has no OpenMP of its own")
+def test_openmp_and_the_gnu_dialect(tmp_path):
+    cxy("new", "demo", cwd=tmp_path)
+    project = tmp_path / "demo"
+    text = (project / "cxy.toml").read_text()
+    text = text.replace("std = 20\n", 'std = "gnu20"\n', 1)
+    (project / "cxy.toml").write_text(text + "\n[build]\nopenmp = true\n")
+    (project / "src" / "main.cpp").write_text(OPENMP_MAIN)
+    result = cxy("run", cwd=project)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.splitlines()[-1] == "5050 1"
+    assert cxy("export", cwd=project).returncode == 0
+    exported = (project / "CMakeLists.txt").read_text()
+    assert "find_package(OpenMP REQUIRED COMPONENTS CXX)" in exported
+    assert "set(CMAKE_CXX_EXTENSIONS ON)" in exported

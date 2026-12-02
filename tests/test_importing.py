@@ -1,6 +1,7 @@
 import json
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -237,6 +238,85 @@ def test_include_directories_that_do_not_exist(tmp_path):
         "demo_tests searches testing/include for headers, which doesn't exist, so cxy leaves it out"
     )
     assert manifest.layout.include == "src"
+
+
+def test_gnu_dialect(tmp_path):
+    def target(name, *fragments):
+        data = {
+            "name": name,
+            "type": "EXECUTABLE",
+            "sources": [{"path": str(tmp_path / "src/main.cpp"), "compileGroupIndex": 0}],
+            "compileGroups": [
+                {
+                    "language": "CXX",
+                    "languageStandard": {"standard": "20"},
+                    "compileCommandFragments": [{"fragment": f} for f in fragments],
+                }
+            ],
+        }
+
+        def project_path(text, base=tmp_path):
+            return Path(base, text).resolve().relative_to(tmp_path.resolve()).as_posix()
+
+        return importing._target(data, project_path, lambda _: False, lambda _: None)
+
+    # As CMake writes it, with other flags from CMAKE_CXX_FLAGS in the same fragment.
+    gnu = target("demo", "-m64 -g -std=gnu++20", "-fopenmp")
+    assert (gnu.extensions, gnu.standard, gnu.flags) == (True, 20, ())
+    assert target("strict", "-std=c++20").extensions is False
+    assert target("msvc", "/std:c++20").extensions is None
+
+    write(tmp_path, {"src/main.cpp": "int main() {}\n"})
+    manifest, findings = propose(tmp_path, [gnu], recipe=Recipe())
+    assert (manifest.std, manifest.extensions) == (20, True)
+    assert not any("GNU" in w for w in findings.warnings)
+    manifest, findings = propose(tmp_path, [target("strict", "-std=c++20")], recipe=Recipe())
+    assert (manifest.std, manifest.extensions) == (20, False)
+
+
+def test_openmp(tmp_path):
+    write(tmp_path, {"include/demo/a.hpp": "", "lib/a.cpp": "", "src/main.cpp": ""})
+    gomp = ("-fopenmp", "/usr/lib/gcc/x86_64-linux-gnu/13/libgomp.so", "/usr/lib/libpthread.a")
+    library = Target(
+        "demo_lib",
+        "STATIC_LIBRARY",
+        sources=("lib/a.cpp",),
+        includes=("include",),
+        openmp=True,
+        inherited=gomp,
+    )
+    # The program gets OpenMP through the library, as in CMake.
+    program = Target(
+        "demo", "EXECUTABLE", "demo", ("src/main.cpp",), links=("demo_lib",), inherited=gomp
+    )
+    manifest, findings = propose(tmp_path, [library, program])
+    assert findings.problems == []
+    assert manifest.components[0].settings.openmp
+    assert not manifest.build.openmp and not manifest.components[1].settings.openmp
+    # Without OpenMP, they are still what a find module gives.
+    _, findings = propose(tmp_path, [replace(library, openmp=False), program])
+    assert "-fopenmp" in findings.problems[0]
+
+
+def test_openmp_only_in_the_tests(tmp_path):
+    write(tmp_path, {"include/demo/a.hpp": "", "tests/one.cpp": GTEST})
+    header = Target("demo", "INTERFACE_LIBRARY", includes=("include",))
+    tests = Target(
+        "demo_tests",
+        "EXECUTABLE",
+        "demo_tests",
+        ("tests/one.cpp",),
+        links=("demo",),
+        openmp=True,
+        inherited=("-fopenmp", "-lgomp"),
+    )
+    manifest, findings = propose(tmp_path, [header, tests])
+    assert findings.problems == []
+    assert manifest.build.openmp
+    assert findings.warnings[-1] == (
+        "only demo_tests links OpenMP, but cxy has no settings for the tests alone, so "
+        "everything is built with it"
+    )
 
 
 def test_program_with_another_main_file(tmp_path):
@@ -1105,6 +1185,8 @@ def test_interface_libraries_from_the_listing(tmp_path):
         },
         {"name": "core", "type": "STATIC_LIBRARY", "directory": str(tmp_path), "links": ["hdr"]},
     ]
+    listing[0]["links"].append("OpenMP::OpenMP_CXX")
+    listing[2]["links"].append("OpenMP::OpenMP_CXX")
     core, other, hdr = importing._with_interface_libraries(
         [Target("core", "STATIC_LIBRARY", links=("other",)), Target("other", "STATIC_LIBRARY")],
         listing,
@@ -1115,6 +1197,7 @@ def test_interface_libraries_from_the_listing(tmp_path):
     assert (hdr.name, hdr.kind, hdr.includes) == ("hdr", "INTERFACE_LIBRARY", ("sub/include",))
     # Its include directory in the build tree, for configured headers.
     assert hdr.generated_includes == ("sub/include",)
+    assert hdr.openmp and core.openmp and not other.openmp
     assert (hdr.definitions, hdr.link_flags, hdr.links) == (("A=1",), ("-pthread",), ("other",))
     assert hdr.unreadable == ("$<$<CONFIG:Debug>:B>",)
 

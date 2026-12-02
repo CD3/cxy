@@ -485,3 +485,32 @@ def test_program_include():
     app, tool = manifest.components[1:]
     assert (app.include, tool.include) == ("src/include", "tools/include")
     assert "tools/include" in manifest.include_directories
+
+
+@pytest.mark.parametrize(
+    ("value", "std", "extensions", "cppstd"),
+    [(17, 17, False, "17"), ('"gnu20"', 20, True, "gnu20")],
+)
+def test_standard(value, std, extensions, cppstd):
+    manifest = parse(f'[package]\nname = "app"\nversion = "1.0"\nstd = {value}\n')
+    assert (manifest.std, manifest.extensions, manifest.cppstd) == (std, extensions, cppstd)
+
+
+@pytest.mark.parametrize("value", ['"gnu21"', '"c++20"', '"20"', "true", '"gnu"'])
+def test_invalid_standard(value):
+    with pytest.raises(CxyError, match=r'package\.std must be one of .*such as "gnu20"'):
+        parse(f'[package]\nname = "app"\nversion = "1.0"\nstd = {value}\n')
+
+
+def test_openmp():
+    manifest = parse(
+        '[package]\nname = "app"\nversion = "1.0"\n'
+        '[lib.core]\nsources = "core"\nopenmp = true\n'
+        "[when.gcc.build]\nopenmp = true\n"
+    )
+    assert manifest.components[0].settings.openmp
+    assert not manifest.build.openmp
+    assert manifest.when[0].build.openmp
+    assert manifest.resolve({"compiler": "gcc"}).build.openmp
+    with pytest.raises(CxyError, match=r"build\.openmp must be"):
+        parse('[package]\nname = "app"\nversion = "1.0"\n[build]\nopenmp = "yes"\n')

@@ -81,7 +81,7 @@ needs to write some configuration files and call commands. Python works great fo
 [package]
 name = "hello"
 version = "0.1.0"
-std = 20
+std = 20                   # standard C++; "gnu20" for GCC's and Clang's extensions
 
 [dependencies]
 spdlog = "1.14.1"
@@ -116,6 +116,7 @@ shared = true          # build a shared library; by default it is static
 defines = ["HAVE_HDF5"]
 flags = ["-O3"]
 system-libs = ["dl"]
+openmp = true          # compile and link with the compiler's OpenMP, and pass it on
 
 [bin]                  # optional, for the application
 defines = ["APP_NAME=\"hello\""]
@@ -138,6 +139,9 @@ test-patterns = ["*_test.cpp", "*.test.cpp"]
 - Definitions in `[lib]` reach whatever uses the library, since its headers may depend on them:
   the application and the tests. Those in `[bin]` reach the tests that use the application's
   code. Flags in `[lib]` and `[bin]` apply only to their own sources.
+- `openmp = true` uses CMake's `FindOpenMP`, since OpenMP comes with GCC, Clang and MSVC rather
+  than from Conan. Apple's Clang has none: set it in a `[when.'any(gcc, clang, msvc)']` table, or
+  install libomp. Like definitions, a library's reaches whatever uses it.
 - System libraries in `[lib]` are linked with whatever uses the library, and those in `[bin]`
   with the tests that use the application's code. Link flags in `[bin]` apply only to the
   application; libraries have none of their own, so use `[build]` for a shared library's.
@@ -507,7 +511,8 @@ about each target with its File API. The File API leaves out interface libraries
 `import` has CMake include after `project()` lists them. `cxy import --dry-run` prints the manifest
 instead.
 
-It finds the dependencies, their options and overrides, the C++ standard, which directories hold
+It finds the dependencies, their options and overrides, the C++ standard and whether it is the
+GNU dialect, which CMake uses unless a project turns it off, which directories hold
 the libraries, programs, headers and tests, which libraries each uses, the test framework, and the definitions, compiler
 options and link options that the project sets, which go in `[build]`, `[lib]` and `[bin]`. Those
 that the project sets with generator expressions on the compiler, the platform or the build type,

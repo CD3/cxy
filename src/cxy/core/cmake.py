@@ -102,10 +102,11 @@ def cmakelists(
         f"  set(CMAKE_CXX_STANDARD {manifest.std})",
         "endif()",
         "set(CMAKE_CXX_STANDARD_REQUIRED ON)",
-        "set(CMAKE_CXX_EXTENSIONS OFF)",
+        f"set(CMAKE_CXX_EXTENSIONS {'ON' if manifest.extensions else 'OFF'})",
         'set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")',
         "",
     ]
+    out += _find_openmp(manifest)
     if manifest.build:
         out += [*_everything(manifest.build), ""]
     for conditional in manifest.when:
@@ -290,6 +291,8 @@ def cmakelists(
     isolated_defines = list(dict.fromkeys(d for settings in built for d in settings.defines))
     isolated_flags = list(dict.fromkeys(f for settings in built for f in settings.flags))
     isolated_libs = list(dict.fromkeys(f for settings in built for f in settings.system_libs))
+    if any(settings.openmp for settings in built):
+        isolated_libs.append(OPENMP)
 
     if programs:
         dev = {d.name: d for d in manifest.dev_dependencies}
@@ -555,7 +558,8 @@ def _target_settings(
         out += _values("target_link_options", arguments, settings.link_flags, condition)
     if scopes.libraries:
         arguments = [target, scopes.libraries]
-        out += _values("target_link_libraries", arguments, settings.system_libs, condition)
+        libraries = [*settings.system_libs, *([OPENMP] if settings.openmp else [])]
+        out += _values("target_link_libraries", arguments, libraries, condition)
     return out
 
 
@@ -578,7 +582,12 @@ def _everything(settings: Settings, condition: Condition | None = None) -> list[
         *_values("add_compile_definitions", [], settings.defines, condition),
         *_values("add_compile_options", [], settings.flags, condition),
         *_values("add_link_options", [], settings.link_flags, condition),
-        *_values("link_libraries", [], settings.system_libs, condition),
+        *_values(
+            "link_libraries",
+            [],
+            [*settings.system_libs, *([OPENMP] if settings.openmp else [])],
+            condition,
+        ),
     ]
 
 
@@ -589,6 +598,29 @@ def _in_expression(value: str) -> str:
     """Quote a value for a generator expression inside a quoted argument."""
     text = quote(value)[1:-1]
     return re.sub("[>,;]", lambda match: _SPECIAL_IN_EXPRESSION[match.group()], text)
+
+
+OPENMP = "OpenMP::OpenMP_CXX"
+"""The target that CMake's FindOpenMP module defines, for the compiler's OpenMP."""
+_FIND_OPENMP = "find_package(OpenMP REQUIRED COMPONENTS CXX)"
+
+
+def _find_openmp(manifest: Manifest) -> list[str]:
+    """Find OpenMP, if anything uses it, where it does."""
+    everywhere = [manifest.build, manifest.library, manifest.program]
+    everywhere += [component.settings for component in manifest.components]
+    if any(settings.openmp for settings in everywhere):
+        return [_FIND_OPENMP, ""]
+    out: list[str] = []
+    for conditional in manifest.when:
+        settings = [conditional.build, conditional.library, conditional.program]
+        settings += [*conditional.libraries.values(), *conditional.programs.values()]
+        if not any(s.openmp for s in settings):
+            continue
+        if conditions.needs_generator_expression(conditional.condition):
+            return [_FIND_OPENMP, ""]  # On the build type, which only the build can tell.
+        out += _when(conditional.condition, lambda _: [_FIND_OPENMP])
+    return [*out, ""] if out else []
 
 
 def _find_packages(dependencies: Iterable[Dependency], graph: Mapping[str, CMakeInfo]) -> list[str]:

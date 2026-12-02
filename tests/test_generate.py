@@ -668,3 +668,34 @@ def test_program_include():
     # Tests that link the program's objects find its headers too.
     assert 'target_include_directories(app_app PUBLIC "src/include")' in text
     assert 'target_include_directories(app PRIVATE "src/include")' in text
+
+
+def test_gnu_dialect():
+    for std, extensions in (("20", "OFF"), ('"gnu20"', "ON")):
+        manifest = parse(f'[package]\nname = "app"\nversion = "1.0"\nstd = {std}\n')
+        text = cmake.cmakelists(manifest, Sources.default(manifest, main="src/main.cpp"), {})
+        assert "set(CMAKE_CXX_STANDARD 20)" in text
+        assert f"set(CMAKE_CXX_EXTENSIONS {extensions})" in text
+
+
+def test_openmp():
+    library = parse('[package]\nname = "app"\nversion = "1.0"\n[lib]\nopenmp = true\n')
+    sources = Sources.default(library, lib=("lib/a.cpp",), main="src/main.cpp")
+    text = cmake.cmakelists(library, sources, {})
+    assert "find_package(OpenMP REQUIRED COMPONENTS CXX)" in text
+    # A library passes it on, as OpenMP::OpenMP_CXX does in CMake.
+    assert 'target_link_libraries(app_lib PUBLIC\n  "OpenMP::OpenMP_CXX"\n)' in text
+    assert text.index("find_package(OpenMP") < text.index("add_library(app_lib")
+
+    everything = parse(
+        '[package]\nname = "app"\nversion = "1.0"\n'
+        "[when.'any(gcc, clang)'.build]\nopenmp = true\n"
+    )
+    text = cmake.cmakelists(everything, Sources.default(everything, main="src/main.cpp"), {})
+    # Found only where it is used, since Apple's Clang has no OpenMP of its own.
+    found = text.index("  find_package(OpenMP REQUIRED COMPONENTS CXX)")
+    assert text.rfind("if(", 0, found) > text.rfind("endif()", 0, found)
+    assert '  link_libraries(\n    "OpenMP::OpenMP_CXX"\n  )' in text
+
+    none = parse('[package]\nname = "app"\nversion = "1.0"\n')
+    assert "OpenMP" not in cmake.cmakelists(none, Sources.default(none, main="src/main.cpp"), {})
