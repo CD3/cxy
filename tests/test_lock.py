@@ -45,7 +45,7 @@ def test_unreadable(tmp_path, text):
         '[dependencies]\nfmt = { version = "1", force = true }\n',
         '[dependencies]\nfmt = { version = "1", options = { shared = true } }\n',
         '[dev-dependencies]\nfmt = "1"\n',
-        '[dependencies]\nfmt = "1"\n[overrides]\nzlib = "1.3"\n',
+        '[dependencies]\nfmt = "1"\n[dependency-overrides]\nzlib = "1.3"\n',
         "",
     ],
 )

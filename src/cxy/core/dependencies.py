@@ -21,7 +21,7 @@ from cxy.core.project import Project
 
 DEPENDENCIES = "dependencies"
 DEV_DEPENDENCIES = "dev-dependencies"
-OVERRIDES = "overrides"
+OVERRIDES = "dependency-overrides"
 SECTIONS = (DEPENDENCIES, DEV_DEPENDENCIES, OVERRIDES)
 WHEN = "when"
 

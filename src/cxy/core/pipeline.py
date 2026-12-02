@@ -529,11 +529,15 @@ def _write_conanfile(project: Project) -> Path:
     return path
 
 
-def _conan_arguments(project: Project, options: BuildOptions) -> list[str]:
+def _conan_arguments(
+    project: Project, options: BuildOptions, cppstd: str | None = None
+) -> list[str]:
+    if cppstd is None:
+        cppstd = _cppstd(project, options)
     return [
         f"--profile:all={options.profile}",
         f"--settings:host=build_type={options.build_type}",
-        f"--settings:host=compiler.cppstd={project.manifest.cppstd}",
+        f"--settings:host=compiler.cppstd={cppstd}",
         "-vverbose" if options.verbose else "-vwarning",
     ]
 
@@ -667,6 +671,20 @@ def _share_database(project: Project, directory: Path) -> None:
     write_if_changed(record, json.dumps({"written": digest(target)}))
 
 
+def _cppstd(project: Project, options: BuildOptions) -> str:
+    """The standard as Conan spells it for this build. MSVC has no GNU dialect, and Conan
+    refuses gnu20 for it, so it gets the plain standard."""
+    manifest = project.manifest
+    if not manifest.extensions:
+        return manifest.cppstd
+    directory = project.build_dir / options.build_type.lower()
+    return host_settings(project, options, directory)["compiler.cppstd"]
+
+
+def _for_compiler(manifest: Manifest, compiler: str | None) -> str:
+    return str(manifest.std) if compiler == "msvc" else manifest.cppstd
+
+
 def host_settings(project: Project, options: BuildOptions, directory: Path) -> dict[str, str]:
     """Return the Conan host settings of a build, which [when] conditions test."""
     path = directory / "host.json"
@@ -689,7 +707,11 @@ def host_settings(project: Project, options: BuildOptions, directory: Path) -> d
     ensure_profile(project, options)
     output = tools.run(
         "conan",
-        *("profile", "show", *_conan_arguments(project, options), "--format=json"),
+        # The plain standard, which every compiler accepts, until the compiler is known.
+        "profile",
+        "show",
+        *_conan_arguments(project, options, str(project.manifest.std)),
+        "--format=json",
         cwd=project.root,
         capture=True,
     )
@@ -700,6 +722,7 @@ def host_settings(project: Project, options: BuildOptions, directory: Path) -> d
     if not isinstance(settings, dict):
         raise CxyError("could not understand the profile that Conan showed")
     settings = {str(key): str(value) for key, value in settings.items()}
+    settings["compiler.cppstd"] = _for_compiler(project.manifest, settings.get("compiler"))
     write_if_changed(path, json.dumps(settings, indent=4))
     stamp.save()
     return settings

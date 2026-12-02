@@ -99,7 +99,7 @@ framework = "catch2"   # for tests that do not show which framework they use
 separate = false       # whether each test file in tests/ is its own program
 working-directory = "." # where tests run; by default, the build directory
 
-[overrides]            # versions of transitive dependencies
+[dependency-overrides] # versions of transitive dependencies
 fmt = "10.2.0"
 
 [tools]                # optional exact versions of formatters and linters, run with uv

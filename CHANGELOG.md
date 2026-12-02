@@ -25,7 +25,8 @@
   `$<TARGET_EXISTS:...>` or a find_package in a subdirectory, rather than reporting `-fopenmp`
   and `libgomp` as problems.
 - `std = "gnu20"` and the like compile with GCC's and Clang's extensions, as `-std=gnu++20`,
-  and Conan builds the dependencies with `compiler.cppstd=gnu20`. `cxy import` writes it for
+  and Conan builds the dependencies with `compiler.cppstd=gnu20`, or `20` with MSVC, which has
+  no GNU dialect. `cxy import` writes it for
   projects that compile that way, as CMake does by default, since code can behave differently
   in the two dialects.
 - `cxy import --force` writes a `cxy.toml` even when cxy can't describe the project, for you to
@@ -69,6 +70,8 @@
 
 ### Changed
 
+- `[overrides]` is now `[dependency-overrides]`, which says what it overrides. `[overrides]` is
+  no longer accepted; rename it in existing `cxy.toml` files. `cxy add --override` is unchanged.
 - `cxy lock` takes `--profile`, `--release` and `--verbose` itself, and `--profile` may be
   repeated.
 - Managed builds write a `CMakeLists.txt` for each build type, in `build/cxy/source/`, so

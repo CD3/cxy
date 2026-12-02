@@ -629,7 +629,7 @@ def test_lock_follows_the_manifest(tmp_path):
 
     # Conan's own lockfile would ignore each of these changes to the override.
     for version in ("10.2.0", "10.1.1"):
-        use(spdlog + f'[overrides]\nfmt = "{version}"\n')
+        use(spdlog + f'[dependency-overrides]\nfmt = "{version}"\n')
         assert cxy("build", "--locked", cwd=project).returncode == 1
         ok("lock")
         assert {ref for ref in locked() if ref.startswith("fmt/")} == {f"fmt/{version}"}
@@ -703,7 +703,7 @@ def test_add_and_remove_override(tmp_path):
         assert "Warning" not in ok("add", "--override", f"fmt@{version}").stderr
         assert ok("run").stdout.endswith(number)
     ok("build", "--locked")
-    assert "from overrides" in ok("remove", "fmt").stderr
+    assert "from dependency-overrides" in ok("remove", "fmt").stderr
     assert ok("run").stdout.endswith("100201")
     assert "nothing depends on zlib" in ok("add", "--override", "zlib@1.3.1").stderr
 

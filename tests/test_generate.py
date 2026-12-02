@@ -19,7 +19,7 @@ version = "1.0"
 fmt = { version = "11.0.2", force = true, options = { header_only = true } }
 [dev-dependencies]
 catch2 = "3.7.1"
-[overrides]
+[dependency-overrides]
 zlib = "1.3.1"
 """)
 

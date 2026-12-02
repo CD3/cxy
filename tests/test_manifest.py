@@ -1,5 +1,6 @@
 import pytest
 
+from cxy.core import pipeline
 from cxy.core.errors import CxyError
 from cxy.core.manifest import parse
 
@@ -13,7 +14,7 @@ def test_dependencies_and_overrides():
 [dependencies]
 fmt = "11.0.2"
 boost = { version = "1.86.0", options = { shared = false }, force = true }
-[overrides]
+[dependency-overrides]
 zlib = "1.3.1"
 """
     )
@@ -27,7 +28,7 @@ zlib = "1.3.1"
     ("extra", "message"),
     [
         ("[depndencies]\n", "unknown key"),
-        ('[dependencies]\nfmt = "1"\n[overrides]\nfmt = "2"\n', "force = true"),
+        ('[dependencies]\nfmt = "1"\n[dependency-overrides]\nfmt = "2"\n', "force = true"),
         ('[dependencies]\nfmt = "1"\n[dev-dependencies]\nfmt = "1"\n', "both"),
         ('[layout]\nlib = "../lib"\n', "inside the project"),
         ('[layout]\nbuild = "."\n', "cannot be the project"),
@@ -274,8 +275,8 @@ def test_conditional_dependencies():
             "when.windows.dependencies.wil: wil is also in \\[dependencies\\]",
         ),
         (
-            '[overrides]\nwil = "1"\n[when.windows.dependencies]\nwil = "1"\n',
-            "also in \\[overrides\\]",
+            '[dependency-overrides]\nwil = "1"\n[when.windows.dependencies]\nwil = "1"\n',
+            "also in \\[dependency-overrides\\]",
         ),
         (
             '[when.windows.dependencies]\nwil = "1"\n[when.msvc.dev-dependencies]\nwil = "1"\n',
@@ -494,6 +495,14 @@ def test_program_include():
 def test_standard(value, std, extensions, cppstd):
     manifest = parse(f'[package]\nname = "app"\nversion = "1.0"\nstd = {value}\n')
     assert (manifest.std, manifest.extensions, manifest.cppstd) == (std, extensions, cppstd)
+
+
+@pytest.mark.parametrize(
+    ("compiler", "cppstd"), [("gcc", "gnu20"), ("msvc", "20"), (None, "gnu20")]
+)
+def test_gnu_dialect_for_msvc(compiler, cppstd):
+    manifest = parse('[package]\nname = "app"\nversion = "1.0"\nstd = "gnu20"\n')
+    assert pipeline._for_compiler(manifest, compiler) == cppstd
 
 
 @pytest.mark.parametrize("value", ['"gnu21"', '"c++20"', '"20"', "true", '"gnu"'])

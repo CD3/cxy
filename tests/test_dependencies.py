@@ -18,7 +18,7 @@ boost = { version = "1.80.0", options = { shared = true } }  # big
 [dev-dependencies]
 catch2 = "3.7.1"
 
-[overrides]
+[dependency-overrides]
 zlib = "1.3"
 """
 
@@ -71,8 +71,8 @@ def test_crlf_is_kept():
         ("dependencies", "catch2", "already in dev-dependencies"),
         ("dev-dependencies", "fmt", "already in dependencies"),
         ("dependencies", "zlib", "--override"),
-        ("overrides", "fmt", "--force-version"),
-        ("overrides", "catch2", "--force-version"),
+        ("dependency-overrides", "fmt", "--force-version"),
+        ("dependency-overrides", "catch2", "--force-version"),
     ],
 )
 def test_add_errors(section, name, message):
@@ -81,11 +81,11 @@ def test_add_errors(section, name, message):
 
 
 def test_overrides():
-    assert add_to(TEXT, "overrides", Request("zlib", "1.4")) == replace('"1.3"', '"1.4"')
-    assert add_to(TEXT, "overrides", Request("bzip2", "1")) == TEXT + 'bzip2 = "1"\n'
+    assert add_to(TEXT, "dependency-overrides", Request("zlib", "1.4")) == replace('"1.3"', '"1.4"')
+    assert add_to(TEXT, "dependency-overrides", Request("bzip2", "1")) == TEXT + 'bzip2 = "1"\n'
     for request in Request("bzip2", "1", {"shared": True}), Request("bzip2", "1", force=True):
         with pytest.raises(CxyError, match="only a version"):
-            add_to(TEXT, "overrides", request)
+            add_to(TEXT, "dependency-overrides", request)
 
 
 def test_remove():

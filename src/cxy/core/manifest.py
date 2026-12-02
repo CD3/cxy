@@ -367,7 +367,7 @@ def parse(text: str) -> Manifest:
             "package",
             "dependencies",
             "dev-dependencies",
-            "overrides",
+            "dependency-overrides",
             "layout",
             "test",
             "tools",
@@ -388,8 +388,8 @@ def parse(text: str) -> Manifest:
     dependencies = _dependencies(data, "dependencies")
     dev_dependencies = _dependencies(data, "dev-dependencies")
     overrides = {
-        _conan_name(key): _string(value, f"overrides.{key}")
-        for key, value in _table(data, "overrides").items()
+        _conan_name(key): _string(value, f"dependency-overrides.{key}")
+        for key, value in _table(data, "dependency-overrides").items()
     }
     direct = {dependency.name for dependency in dependencies}
     if duplicate := sorted(direct & {dependency.name for dependency in dev_dependencies}):
@@ -397,8 +397,8 @@ def parse(text: str) -> Manifest:
     for dependency in (*dependencies, *dev_dependencies):
         if dependency.name in overrides:
             raise CxyError(
-                f"{dependency.name!r} is a direct dependency, so it cannot be in [overrides]; "
-                "set its version there and add force = true"
+                f"{dependency.name!r} is a direct dependency, so it cannot be in "
+                "[dependency-overrides]; set its version there and add force = true"
             )
     layout = _layout(_table(data, "layout"))
     library, libraries = _libraries(_table(data, "lib"), layout)
@@ -799,7 +799,7 @@ def _check_conditional_dependencies(manifest: Manifest) -> None:
     always = {
         **{d.name: "dependencies" for d in manifest.dependencies},
         **{d.name: "dev-dependencies" for d in manifest.dev_dependencies},
-        **{name: "overrides" for name in manifest.overrides},
+        **{name: "dependency-overrides" for name in manifest.overrides},
     }
     seen: dict[str, Conditional] = {}
     for conditional in manifest.when:

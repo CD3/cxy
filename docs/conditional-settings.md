@@ -88,7 +88,7 @@ a small expression over the Conan host settings.
 | `[dependencies]`, `[dev-dependencies]` and their options | 2 | Touches the lock and export's CMake names. |
 | `shared` | 3 | A single value, so it replaces. It changes position-independent code, `WINDOWS_EXPORT_ALL_SYMBOLS` and `shared_default()`. |
 | Sources (`win32/*.cpp`) | 3 | Affects `Project.sources()`, test planning, `--isolated` and lint. Sketch: `extra-sources = ["src/core/win32"]` in a `[when]` component table claims that directory only when the condition matches. |
-| `[test]`, `[overrides]`, `[layout]`, `uses`, `include`, `main` | not planned | Structural: varying them makes the project's shape differ by platform, which nobody has asked for. |
+| `[test]`, `[dependency-overrides]`, `[layout]`, `uses`, `include`, `main` | not planned | Structural: varying them makes the project's shape differ by platform, which nobody has asked for. |
 
 ## Conditions
 

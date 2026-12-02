@@ -1928,7 +1928,7 @@ def _document(
                 table[requirement.name] = _requirement(requirement)
         document[section] = table
     if recipe.overrides:
-        document["overrides"] = dict(recipe.overrides)
+        document["dependency-overrides"] = dict(recipe.overrides)
     if layout:
         document["layout"] = dict(layout)
     return document

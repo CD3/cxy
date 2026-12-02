@@ -36,7 +36,7 @@
   what a CMake project builds, since its files are a programming language.
 - **`cxy.lock` wraps Conan's lockfile with the settings it was made from.** Conan's lockfile records
   overrides that win over the recipe's, even in strict mode, so on its own it would silently ignore
-  changes to `[overrides]`. cxy compares the settings, and discards recorded overrides when resolving.
+  changes to `[dependency-overrides]`. cxy compares the settings, and discards recorded overrides when resolving.
 - **A lock is pruned only when dependencies change**, since Conan cannot tell unneeded entries from
   those for other platforms.
 - **Unknown options are errors.** Conan ignores them when they come from `default_options`. The graph
