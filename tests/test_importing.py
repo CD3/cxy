@@ -395,14 +395,28 @@ def test_configured_headers(tmp_path):
         "configure_file call writes: demo/copied0.hpp, demo/copied1.hpp, demo/copied2.hpp and "
         "1 more; cxy writes only configured files there"
     ]
-    # An empty directory is still reported, since a build step may write into it.
+    # An empty directory is still reported if a build step may write into it, or if there is
+    # no build.ninja to tell.
     (build / "generated").rename(build / "gone")
-    findings = Findings()
-    importing.propose(tmp_path, RECIPE, cmake, findings, build=build)
-    assert findings.problems == [
+    problem = (
         "demo_lib and demo include headers from generated in the build tree, which no "
         "configure_file call that cxy can describe writes; cxy writes only configured files there"
-    ]
+    )
+    for ninja in (None, "build generated/demo/made$ it.h: CUSTOM_COMMAND x.in\n"):
+        if ninja is not None:
+            write(build, {"build.ninja": ninja})
+        findings = Findings()
+        importing.propose(tmp_path, RECIPE, cmake, findings, build=build)
+        assert findings.problems == [problem]
+    # Otherwise nothing can be included from it.
+    write(build, {"build.ninja": "build CMakeFiles/x.o generated.txt: CXX_COMPILER x.cpp\n"})
+    findings = Findings()
+    importing.propose(tmp_path, RECIPE, cmake, findings, build=build)
+    assert findings.problems == []
+    assert (
+        "demo_lib and demo search generated in the build tree for headers, but nothing "
+        "configures or builds any there, so cxy leaves it out"
+    ) in findings.warnings
 
 
 def test_configure_file_calls(tmp_path):
@@ -1199,7 +1213,8 @@ def test_interface_libraries_from_the_listing(tmp_path):
     assert hdr.generated_includes == ("sub/include",)
     assert hdr.openmp and core.openmp and not other.openmp
     assert (hdr.definitions, hdr.link_flags, hdr.links) == (("A=1",), ("-pthread",), ("other",))
-    assert hdr.unreadable == ("$<$<CONFIG:Debug>:B>",)
+    assert hdr.unreadable == ()
+    assert hdr.conditional == (('build_type = "Debug"', "defines", "B"),)
 
 
 HEADER_ONLY_CMAKELISTS = """\
@@ -1326,7 +1341,7 @@ def test_settings_under_conditions():
                 "$<$<CXX_COMPILER_ID:MSVC>:/W4",
                 "/WX>",
             ],
-            "COMPILE_DEFINITIONS": ["$<$<CONFIG:Debug>:TRACE>", "$<$<BOOL:x>:Y>"],
+            "COMPILE_DEFINITIONS": ["$<$<CONFIG:Debug>:TRACE>", "$<$<TARGET_EXISTS:x>:Y>"],
             "LINK_OPTIONS": [],
         }
     ]
@@ -1344,7 +1359,52 @@ def test_settings_under_conditions():
         ("msvc", "flags", "/W4"),
         ("msvc", "flags", "/WX"),
     )
-    assert core.unreadable == ("$<$<BOOL:x>:Y>",)
+    # Not one that the hook said whether it exists.
+    assert core.unreadable == ("$<$<TARGET_EXISTS:x>:Y>",)
+
+
+def test_settled_conditions():
+    # CMake replaced ${MSVC} and ${USE_X} with their values before the hook saw them, and
+    # settled whether gsl existed.
+    platforms = importing._platforms(
+        [
+            "target_compile_definitions(core PRIVATE $<$<BOOL:${MSVC}>:_USE_MATH_DEFINES>)\n"
+            "target_compile_options(core PRIVATE $<$<NOT:$<BOOL:${WIN32}>>:-fPIC>)\n"
+            'set(X "$<$<BOOL:${USE_X}>:WITH_X>")\n'
+        ]
+    )
+    listing = [
+        {
+            "name": "core",
+            "type": "STATIC_LIBRARY",
+            "directory": "/p",
+            "links": [],
+            "COMPILE_OPTIONS": ["$<$<NOT:$<BOOL:>>:-fPIC>"],
+            "COMPILE_DEFINITIONS": [
+                "$<$<BOOL:>:_USE_MATH_DEFINES>",
+                "$<$<BOOL:ON>:WITH_X>",
+                "$<$<TARGET_EXISTS:GSL::gsl>:HAVE_GSL>",
+                "$<$<TARGET_EXISTS:none>:HAVE_NONE>",
+            ],
+            "LINK_OPTIONS": [],
+            "exists": {"GSL::gsl": True, "none": False},
+        }
+    ]
+    target = Target("core", "STATIC_LIBRARY", flags=("-fPIC",), definitions=("WITH_X", "HAVE_GSL"))
+    [core] = importing._with_conditions([target], listing, platforms)
+    assert core.unreadable == ()
+    # The platform variables are tests of the platform again, and what CMake settled stays as
+    # the File API gave it.
+    assert core.conditional == (
+        ("msvc", "defines", "_USE_MATH_DEFINES"),
+        ("unix", "flags", "-fPIC"),
+    )
+    assert (core.flags, core.definitions) == ((), ("WITH_X", "HAVE_GSL"))
+    assert core.settled == (
+        ("$<$<BOOL:ON>:WITH_X>", True),
+        ("$<$<TARGET_EXISTS:GSL::gsl>:HAVE_GSL>", True),
+        ("$<$<TARGET_EXISTS:none>:HAVE_NONE>", False),
+    )
 
 
 def test_conditions_are_carried(tmp_path):

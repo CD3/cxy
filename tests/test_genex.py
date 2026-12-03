@@ -59,6 +59,36 @@ def test_unreadable(item):
         genex.read(item)
 
 
+@pytest.mark.parametrize(
+    ("value", "holds"),
+    [
+        ("", False),
+        ("0", False),
+        ("off", False),
+        ("FOO-NOTFOUND", False),
+        ("IGNORE", False),
+        ("1", True),
+        ("ON", True),
+        ("/usr/lib/x.so", True),
+    ],
+)
+def test_settled_bool(value, holds):
+    item = f"$<$<BOOL:{value}>:X>"
+    assert genex.settled(item)
+    assert genex.read(item) == (Entry("X") if holds else None)
+
+
+def test_target_exists():
+    item = "$<$<AND:$<TARGET_EXISTS:GSL::gsl>,$<CONFIG:Debug>>:HAVE_GSL>"
+    entry = genex.read(item, {"GSL::gsl": True})
+    assert entry is not None and entry.condition is not None
+    assert genex.text(entry.condition) == 'build_type = "Debug"'
+    assert genex.read(item, {"GSL::gsl": False}) is None
+    with pytest.raises(Unreadable):
+        genex.read(item)
+    assert not genex.settled("$<$<CONFIG:Debug>:X>")
+
+
 def test_rejoin():
     split = ["-a", "$<$<CXX_COMPILER_ID:MSVC>:/W4", "/WX>", "-b"]
     assert list(genex.rejoin(split)) == ["-a", "$<$<CXX_COMPILER_ID:MSVC>:/W4;/WX>", "-b"]

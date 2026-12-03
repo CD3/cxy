@@ -10,7 +10,7 @@ import json
 import os
 import re
 import shutil
-from collections.abc import Callable, Iterable, Mapping, Sequence, Set
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass, field, replace
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
@@ -147,6 +147,30 @@ if(NOT _cxy_import_listing)
     set(${out} "${links}" PARENT_SCOPE)
   endfunction()
 
+  # Whether the targets that $<TARGET_EXISTS:...> asks about in some properties exist, which
+  # is settled once CMake has read the project, as "name": true pairs.
+  function(_cxy_import_exists out text directory)
+    _cxy_import_visible(visible "${directory}")
+    string(REGEX MATCHALL "\\$<TARGET_EXISTS:[^<>]*>" found "${text}")
+    set(pairs "")
+    set(separator "")
+    if(found)
+      list(REMOVE_DUPLICATES found)
+    endif()
+    foreach(test IN LISTS found)
+      string(REGEX REPLACE "^\\$<TARGET_EXISTS:(.*)>$" "\\1" name "${test}")
+      _cxy_import_is_target(present "${name}" "${visible}")
+      _cxy_import_quote(key "${name}")
+      if(present)
+        string(APPEND pairs "${separator}${key}: true")
+      else()
+        string(APPEND pairs "${separator}${key}: false")
+      endif()
+      set(separator ", ")
+    endforeach()
+    set(${out} "${pairs}" PARENT_SCOPE)
+  endfunction()
+
   function(_cxy_import_list_targets)
     set(entries "")
     set(separator "")
@@ -165,6 +189,7 @@ if(NOT _cxy_import_listing)
         _cxy_import_quote(where "${directory}")
         set(entry "{\"name\": ${name}, \"type\": ${kind}, \"directory\": ${where}")
         string(APPEND entry ", \"links\": ${links}")
+        set(written "")
         if(type STREQUAL "INTERFACE_LIBRARY")
           foreach(field IN ITEMS includes definitions options link_options)
             if(field STREQUAL "includes")
@@ -177,6 +202,7 @@ if(NOT _cxy_import_listing)
               set(property INTERFACE_LINK_OPTIONS)
             endif()
             _cxy_import_property(values "${target}" ${property})
+            string(APPEND written ";${values}")
             _cxy_import_array(values ${values})
             string(APPEND entry ", \"${field}\": ${values}")
           endforeach()
@@ -184,10 +210,13 @@ if(NOT _cxy_import_listing)
           # As written, with generator expressions, which the File API gives evaluated.
           foreach(property IN ITEMS COMPILE_DEFINITIONS COMPILE_OPTIONS LINK_OPTIONS)
             _cxy_import_property(values "${target}" ${property})
+            string(APPEND written ";${values}")
             _cxy_import_array(values ${values})
             string(APPEND entry ", \"${property}\": ${values}")
           endforeach()
         endif()
+        _cxy_import_exists(exists "${written}" "${directory}")
+        string(APPEND entry ", \"exists\": {${exists}}")
         string(APPEND entries "${separator}${entry}}")
         set(separator ",\n")
       endforeach()
@@ -324,6 +353,10 @@ class Target:
 
     received: tuple[str, ...] = ()
     """Definitions from the project's own libraries that it links."""
+
+    settled: tuple[tuple[str, bool], ...] = ()
+    """Settings under conditions that CMake settled when it configured the project here, such
+    as $<BOOL:...> of a variable or $<TARGET_EXISTS:...>, and whether they held."""
 
     standard: int | None = None
     standard_is_explicit: bool = False
@@ -881,16 +914,9 @@ def read_cmake(
         )
         links = (names[d["id"]] for d in data.get("dependencies", []) if d.get("id") in names)
         targets.append(replace(target, links=tuple(links)))
-    listing = build / _TARGETS_FILE
-    if listing.is_file():
-        listed = _json(listing)
-        targets = _with_interface_libraries(
-            targets, listed, project_path, lambda text: _below(text, build)
-        )
-        targets = _with_conditions(targets, listed)
-
     mentions = False
     read: list[str] = []
+    texts: list[str] = []
     for item in inputs:
         if item.get("isExternal") or item.get("isGenerated") or item.get("isCMake"):
             continue
@@ -899,7 +925,17 @@ def read_cmake(
             continue
         read.append(relative)
         text = (root / relative).read_text(encoding="utf-8", errors="replace")
+        texts.append(text)
         mentions = mentions or re.search(r"\bCMAKE_CXX_STANDARD\b", text) is not None
+
+    listing = build / _TARGETS_FILE
+    if listing.is_file():
+        listed = _json(listing)
+        platforms = _platforms(texts)
+        targets = _with_interface_libraries(
+            targets, listed, project_path, lambda text: _below(text, build), platforms
+        )
+        targets = _with_conditions(targets, listed, platforms)
 
     toolchain_standard = re.search(r"set\(\s*CMAKE_CXX_STANDARD\s+(\d+)\s*\)", toolchain)
     version = entries.get("CMAKE_PROJECT_VERSION", {}).get("value") or None
@@ -1055,7 +1091,11 @@ def _target(data: Mapping[str, Any], project_path: Any, built: Any, below: Any) 
 
 
 def _with_interface_libraries(
-    targets: Sequence[Target], listing: Sequence[Mapping[str, Any]], project_path: Any, below: Any
+    targets: Sequence[Target],
+    listing: Sequence[Mapping[str, Any]],
+    project_path: Any,
+    below: Any,
+    platforms: Sequence["_Platform"] = (),
 ) -> list[Target]:
     """Add the project's interface libraries, and the links to them, from the hook's listing."""
     interfaces = {
@@ -1080,19 +1120,39 @@ def _with_interface_libraries(
         )
     for name, entry in interfaces.items():
         unreadable: list[str] = []
+        conditional: list[tuple[str, str, str]] = []
+        settled: list[tuple[str, bool]] = []
+        exists = entry.get("exists", {})
 
-        def plain(items: Sequence[str], unreadable: list[str] = unreadable) -> list[str]:
+        def plain(
+            items: Sequence[str],
+            key: str | None = None,
+            unreadable: list[str] = unreadable,
+            conditional: list[tuple[str, str, str]] = conditional,
+            settled: list[tuple[str, bool]] = settled,
+            exists: Mapping[str, bool] = exists,
+        ) -> list[str]:
+            """The items that always apply. With a key, the definitions that apply only under
+            a condition are kept for [when] tables."""
             found = []
-            for item in items:
-                match = re.fullmatch(r"\$<(BUILD_INTERFACE|BUILD_LOCAL_INTERFACE):(.*)>", item)
-                if match is not None:
-                    item = match[2]
-                elif item.startswith("$<INSTALL_INTERFACE:"):
-                    continue
-                if "$<" in item:
+            for item in genex.rejoin(items):
+                written = _with_platforms(item, platforms)
+                try:
+                    read = genex.read(written, exists)
+                except genex.Unreadable:
                     unreadable.append(item)
-                elif item:
-                    found.append(item)
+                    continue
+                if genex.settled(written):
+                    settled.append((item, read is not None))
+                if read is not None and read.condition is not None:
+                    if key is None:
+                        unreadable.append(item)
+                        continue
+                    for value in filter(None, read.value.split(";")):
+                        conditional.append((genex.text(read.condition), key, value))
+                    continue
+                if read is not None:
+                    found.extend(filter(None, read.value.split(";")))
             return found
 
         base = Path(entry["directory"])
@@ -1110,11 +1170,15 @@ def _with_interface_libraries(
                 languages=frozenset(),
                 includes=tuple(dict.fromkeys(includes)),
                 generated_includes=tuple(dict.fromkeys(generated)),
-                definitions=tuple(d.removeprefix("-D") for d in plain(entry["definitions"])),
+                definitions=tuple(
+                    d.removeprefix("-D") for d in plain(entry["definitions"], "defines")
+                ),
                 flags=tuple(plain(entry["options"])),
                 link_flags=tuple(plain(entry["link_options"])),
                 links=tuple(links[name]),
-                unreadable=tuple(unreadable),
+                unreadable=tuple(dict.fromkeys(unreadable)),
+                conditional=tuple(dict.fromkeys(conditional)),
+                settled=tuple(dict.fromkeys(settled)),
                 openmp=name in openmp,
             )
         )
@@ -1129,7 +1193,9 @@ _CONDITIONAL_PROPERTIES = {
 
 
 def _with_conditions(
-    targets: Sequence[Target], listing: Sequence[Mapping[str, Any]]
+    targets: Sequence[Target],
+    listing: Sequence[Mapping[str, Any]],
+    platforms: Sequence["_Platform"] = (),
 ) -> list[Target]:
     """Read the settings that compiled targets have only under conditions.
 
@@ -1151,16 +1217,22 @@ def _with_conditions(
         }
         conditional: list[tuple[str, str, str]] = []
         unreadable: list[str] = list(target.unreadable)
+        settled: list[tuple[str, bool]] = []
+        exists = entry.get("exists", {})
         for name, key in _CONDITIONAL_PROPERTIES.items():
             plain: set[str] = set()
             found: list[str] = []
             for item in genex.rejoin(entry.get(name, [])):
+                written = _with_platforms(item, platforms)
                 try:
-                    read = genex.read(item)
+                    read = genex.read(written, exists)
                 except genex.Unreadable:
                     if "$<" in item:
                         unreadable.append(item)
                     continue
+                if genex.settled(written):
+                    # The File API gave what held here, as it does for any setting.
+                    settled.append((item, read is not None))
                 if read is None:
                     continue
                 values = [value for value in read.value.split(";") if value]
@@ -1182,9 +1254,94 @@ def _with_conditions(
                 link_flags=tuple(own["link-flags"]),
                 conditional=tuple(dict.fromkeys(conditional)),
                 unreadable=tuple(dict.fromkeys(unreadable)),
+                settled=tuple(dict.fromkeys(settled)),
             )
         )
     return result
+
+
+# CMake variables that say which platform or compiler a build is for, and the generator
+# expressions that test the same, which a [when] table can say.
+_PLATFORM_VARIABLES = {
+    "MSVC": "$<CXX_COMPILER_ID:MSVC>",
+    "WIN32": "$<PLATFORM_ID:Windows>",
+    "APPLE": "$<PLATFORM_ID:Darwin>",
+    "UNIX": "$<NOT:$<PLATFORM_ID:Windows>>",
+}
+_BOOL_OF_VARIABLE = re.compile(r"\$<BOOL:\$\{(\w+)\}>")
+_VARIABLE = re.compile(r"\$\{\w+\}")
+
+
+@dataclass(frozen=True)
+class _Platform:
+    """A generator expression in the project's CMake code that tests a platform variable, as
+    $<$<BOOL:${MSVC}>:X> does: a pattern that it matches once CMake has replaced the
+    variables, and the tests of the platform for the pattern's groups."""
+
+    pattern: re.Pattern[str]
+    tests: tuple[str, ...]
+
+
+def _platforms(texts: Iterable[str]) -> list[_Platform]:
+    """Find the generator expressions in CMake code that test platform variables with
+    $<BOOL:...>. CMake replaces the variable with its value before cxy sees it, which says
+    only whether it held here."""
+    found: dict[str, _Platform] = {}
+    for text in texts:
+        for expression in _expressions(text):
+            uses = _BOOL_OF_VARIABLE.findall(expression)
+            if not uses or any(u not in _PLATFORM_VARIABLES for u in uses):
+                continue
+            pattern, tests, position = "", [], 0
+            for match in re.finditer(
+                f"{_BOOL_OF_VARIABLE.pattern}|{_VARIABLE.pattern}", expression
+            ):
+                pattern += re.escape(expression[position : match.start()])
+                if match[1] is not None:
+                    pattern += r"(\$<BOOL:[^<>;]*>)"
+                    tests.append(_PLATFORM_VARIABLES[match[1]])
+                else:
+                    pattern += ".*?"
+                position = match.end()
+            pattern += re.escape(expression[position:])
+            found.setdefault(pattern, _Platform(re.compile(pattern, re.DOTALL), tuple(tests)))
+    return list(found.values())
+
+
+def _expressions(text: str) -> Iterator[str]:
+    """The outermost generator expressions in CMake code."""
+    depth, start = 0, 0
+    index = 0
+    while index < len(text):
+        if text.startswith("$<", index):
+            if not depth:
+                start = index
+            depth += 1
+            index += 2
+            continue
+        if text[index] == ">" and depth:
+            depth -= 1
+            if not depth:
+                yield text[start : index + 1]
+        elif text[index] in '\n"' and depth:
+            depth = 0  # A generator expression doesn't go on past these.
+        index += 1
+
+
+def _with_platforms(item: str, platforms: Sequence[_Platform]) -> str:
+    """Put back the platform tests that CMake replaced with the variables' values."""
+    if "$<BOOL:" not in item:
+        return item
+    for platform in platforms:
+        match = platform.pattern.fullmatch(item)
+        if match is None:
+            continue
+        result, position = "", 0
+        for group, test in enumerate(platform.tests, start=1):
+            result += item[position : match.start(group)] + test
+            position = match.end(group)
+        return result + item[position:]
+    return item
 
 
 def _cmake_options(entries: Sequence[Mapping[str, Any]]) -> dict[str, str]:
@@ -1260,6 +1417,13 @@ def propose(
             verb = "passes on" if _is_interface(target) else "is built with"
             findings.problems.append(
                 f"{target.name} {verb} what cxy cannot read: {' '.join(target.unreadable)}"
+            )
+        for item, held in target.settled:
+            verb = "passes on" if _is_interface(target) else "is built with"
+            findings.warnings.append(
+                f"{target.name} {verb} {item}, under a condition that CMake settled when it "
+                f"configured the project here, which {'held' if held else 'did not hold'}; "
+                f"cxy {'keeps' if held else 'leaves out'} what it gives on every system"
             )
     targets = _received(targets, findings)
     # The options an interface library passes on were reported with what receives them.
@@ -1746,6 +1910,18 @@ def _carry_configured(
             continue
         if build is not None and any((build / directory / o).is_file() for o in configured):
             continue
+        if (
+            build is not None
+            and not _has_files(build / directory)
+            and _built_into(build, directory) is False
+        ):
+            # Nothing can be included from it, as from directories that don't exist.
+            findings.warnings.append(
+                f"{who} {'searches' if len(names) == 1 else 'search'} {directory} in the build "
+                "tree for headers, but nothing configures or builds any there, so cxy leaves "
+                "it out"
+            )
+            continue
         findings.problems.append(
             f"{who} {verb} headers from {directory} in the build tree, which no configure_file "
             "call that cxy can describe writes; cxy writes only configured files there"
@@ -1761,6 +1937,39 @@ def _carry_configured(
         entries[name] = entry
     configure["files"] = entries
     document["configure"] = configure
+
+
+_NINJA_BUILD = re.compile(r"build ((?:\$.|[^:$])*):")
+_NINJA_PATH = re.compile(r"(?:\$.|[^ $])+")
+
+
+def _built_into(build: Path, directory: str) -> bool | None:
+    """Whether building writes files into a directory of the build tree, as custom commands
+    may, from Ninja's build statements; None if there are none to read."""
+    try:
+        text = (build / "build.ninja").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    inside = (build / directory).resolve()
+    for line in text.splitlines():
+        match = _NINJA_BUILD.match(line)
+        if match is None:
+            continue
+        for written in _NINJA_PATH.findall(match[1]):
+            path = re.sub(r"\$(.)", r"\1", written)
+            if (build / path).resolve().is_relative_to(inside):
+                return True
+    return False
+
+
+def _has_files(directory: Path) -> bool:
+    """Whether a directory has any files, CMake's own aside."""
+    if not directory.is_dir():
+        return False
+    return any(
+        path.is_file() and "CMakeFiles" not in path.relative_to(directory).parts
+        for path in directory.rglob("*")
+    )
 
 
 def _unconfigured(directory: Path, written: set[Path]) -> list[str]:

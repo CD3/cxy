@@ -56,6 +56,13 @@
   compiler, platform or build type into `[when]` tables, with the branches that don't apply
   where it runs. Before, those that applied looked unconditional, and the others were lost
   without a report.
+- `cxy import` reads `$<BOOL:${MSVC}>` and the like, which CMake has turned into `$<BOOL:>` or
+  `$<BOOL:1>` by the time import sees them, as tests of the platform, by finding them in the
+  project's CMake code. Other `$<BOOL:…>` conditions and `$<TARGET_EXISTS:…>` are taken as they
+  turned out when CMake configured the project, with a warning, rather than being problems. An
+  interface library's definitions under conditions go in `[when]` tables too.
+- `cxy import` leaves out a build-tree include directory that nothing configures or builds files
+  into, with a warning, rather than reporting a problem.
 - `cxy import --update` doesn't count a value you moved into a `[when]` table as a change, and is
   an error on another system or compiler than the last import, unless `--any-configuration`.
   `cxy-import.json` records them.

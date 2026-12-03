@@ -4,8 +4,14 @@ Only the forms that a [when] table can say are read: ``$<$<CXX_COMPILER_ID:MSVC>
 ``$<$<PLATFORM_ID:Windows>:...>`` and ``$<$<CONFIG:Debug>:...>``, combined with ``$<AND:...>``,
 ``$<OR:...>`` and ``$<NOT:...>``. ``$<COMPILE_LANGUAGE:CXX>`` always holds, since cxy compiles
 only C++, and ``$<BUILD_INTERFACE:...>`` is its value.
+
+Some conditions were settled when CMake read the project: ``$<BOOL:...>`` of a variable that
+CMake has already replaced by its value, and ``$<TARGET_EXISTS:...>``, given which targets
+existed. They are read as they turned out, and the entry says so, since they may turn out
+otherwise elsewhere: ``settled`` tells.
 """
 
+import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 
@@ -30,10 +36,11 @@ class Entry:
     condition: Condition | None = None
 
 
-def read(item: str) -> Entry | None:
+def read(item: str, exists: Mapping[str, bool] | None = None) -> Entry | None:
     """Read one item of a property, or return None if it never applies to cxy's builds.
 
-    Raises Unreadable for what cannot be said in cxy.toml.
+    ``exists`` says which targets that ``$<TARGET_EXISTS:...>`` asks about existed. Raises
+    Unreadable for what cannot be said in cxy.toml.
     """
     if "$<" not in item:
         return Entry(item)
@@ -43,10 +50,10 @@ def read(item: str) -> Entry | None:
     if not separator:
         raise Unreadable(item)
     if head.startswith("$<"):
-        holds = _condition(head)
+        holds = _condition(head, exists or {})
         if holds is False:
             return None
-        inner = read(rest)
+        inner = read(rest, exists)
         if inner is None:
             return None
         if holds is True:
@@ -57,7 +64,7 @@ def read(item: str) -> Entry | None:
             return None
         return Entry(inner.value, holds)
     if head in ("BUILD_INTERFACE", "BUILD_LOCAL_INTERFACE"):
-        return read(rest)
+        return read(rest, exists)
     if head == "INSTALL_INTERFACE":
         return None
     raise Unreadable(item)
@@ -92,12 +99,22 @@ def rejoin(items: Iterable[str]) -> Iterator[str]:
         yield pending
 
 
-def _condition(expression: str) -> Condition | bool:
+def settled(item: str) -> bool:
+    """Whether an item that could be read has conditions that CMake settled when it read the
+    project, which may turn out otherwise elsewhere."""
+    return re.search(r"\$<(BOOL|TARGET_EXISTS):", item) is not None
+
+
+def _condition(expression: str, exists: Mapping[str, bool]) -> Condition | bool:
     if not (expression.startswith("$<") and expression.endswith(">")):
         raise Unreadable(expression)
     name, _, argument = _partition(expression[2:-1], ":")
     arguments = _split(argument, ",") if argument else []
     match name:
+        case "BOOL" if "$<" not in argument and "${" not in argument:
+            return _true(argument)
+        case "TARGET_EXISTS" if argument in exists:
+            return exists[argument]
         case "CXX_COMPILER_ID":
             return _one_of("compiler", arguments, _COMPILERS, expression)
         case "PLATFORM_ID":
@@ -107,7 +124,7 @@ def _condition(expression: str) -> Condition | bool:
         case "COMPILE_LANGUAGE":
             return "CXX" in arguments
         case "AND" | "OR":
-            parts = [_condition(a) for a in arguments]
+            parts = [_condition(a, exists) for a in arguments]
             if name == "AND":
                 if False in parts:
                     return False
@@ -118,11 +135,20 @@ def _condition(expression: str) -> Condition | bool:
             kept = tuple(p for p in parts if not isinstance(p, bool))
             return Any(kept) if len(kept) > 1 else (kept[0] if kept else False)
         case "NOT" if len(arguments) == 1:
-            part = _condition(arguments[0])
+            part = _condition(arguments[0], exists)
             return (not part) if isinstance(part, bool) else Not(part)
         case "1" | "0" if not arguments:
             return name == "1"
     raise Unreadable(expression)
+
+
+_FALSE = {"", "0", "OFF", "NO", "FALSE", "N", "IGNORE", "NOTFOUND"}
+
+
+def _true(value: str) -> bool:
+    """Whether CMake takes a value as true, as $<BOOL:...> does."""
+    value = value.upper()
+    return value not in _FALSE and not value.endswith("-NOTFOUND")
 
 
 def _one_of(
