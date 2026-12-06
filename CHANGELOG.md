@@ -96,6 +96,8 @@
 
 ### Fixed
 
+- On Windows, `cxy run` and `cxy test` put the folders of shared dependencies on `PATH`, so
+  their programs find the DLLs.
 - `cxy import` writes the configured headers of header-only libraries, into the library, rather
   than leaving out their `configure_file` calls and reporting the build-tree directory.
 - `cxy import` ignores spaces around the keys and values of a recipe's `default_options`

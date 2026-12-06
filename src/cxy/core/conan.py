@@ -3,6 +3,7 @@
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from cxy.core import conditions
@@ -309,6 +310,24 @@ def read_graph(output: str) -> dict[str, CMakeInfo]:
             ),
         )
     return result
+
+
+def runtime_dirs(output: str) -> list[str]:
+    """The folders of the host packages' shared libraries and programs, from ``conan install
+    --format=json`` output: the folders Windows needs on PATH to find their DLLs."""
+    try:
+        nodes = json.loads(output)["graph"]["nodes"]
+    except (ValueError, KeyError, TypeError) as error:
+        raise CxyError("could not understand Conan's JSON output") from error
+    folders: list[str] = []
+    for node in nodes.values():
+        if node.get("context") != "host" or not node.get("package_folder"):
+            continue
+        for component in (node.get("cpp_info") or {}).values():
+            for folder in (component or {}).get("bindirs") or []:
+                if folder not in folders and Path(folder).is_absolute():
+                    folders.append(folder)
+    return folders
 
 
 def resolve(dependency: Dependency, graph: Mapping[str, CMakeInfo]) -> CMakeInfo:

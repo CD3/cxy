@@ -121,6 +121,7 @@ def run(
         raise CxyError(f"no program called {name!r}; available: {', '.join(programs)}")
     target = name
     directory = _build(project, options, [target])
+    _find_shared_libraries(directory)
     return tools.execute(_program(directory, target), arguments)
 
 
@@ -170,6 +171,7 @@ def test(
         }
     targets = [(p, p.isolated_target if isolated else p.target) for p in programs]
     directory = _build(project, options, [target for _, target in targets], needed)
+    _find_shared_libraries(directory)
 
     if ctest:
         chosen = [program.target for program in programs] if names else []
@@ -645,6 +647,20 @@ def _build(
         arguments.append("--verbose")
     tools.run("cmake", *arguments, cwd=project.root)
     return directory
+
+
+def _find_shared_libraries(directory: Path) -> None:
+    """Let the programs that cxy starts find the DLLs of shared dependencies, on Windows,
+    which has no RPATH: put their folders on PATH, which the programs inherit."""
+    if os.name != "nt":
+        return
+    try:
+        output = (directory / "conan" / "graph.json").read_text(encoding="utf-8")
+    except OSError:
+        return
+    folders = [f for f in conan.runtime_dirs(output) if Path(f).is_dir()]
+    if folders:
+        os.environ["PATH"] = os.pathsep.join([*folders, os.environ.get("PATH", "")])
 
 
 def configure(

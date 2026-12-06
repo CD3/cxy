@@ -49,6 +49,26 @@ def test_graph_names():
     assert graph["libx"] == CMakeInfo("LibX", "libx::libx")
 
 
+def test_runtime_dirs(tmp_path):
+    bin_dir = str(tmp_path / "p" / "bin")
+    nodes = {
+        "0": {"name": "use", "context": "host", "cpp_info": {"root": {"bindirs": ["bin"]}}},
+        "1": {
+            "name": "demo",
+            "context": "host",
+            "package_folder": str(tmp_path / "p"),
+            "cpp_info": {"root": {"bindirs": [bin_dir]}, "core": {"bindirs": [bin_dir]}},
+        },
+        "2": {
+            "name": "cmake",
+            "context": "build",
+            "package_folder": str(tmp_path / "c"),
+            "cpp_info": {"root": {"bindirs": [str(tmp_path / "c" / "bin")]}},
+        },
+    }
+    assert conan.runtime_dirs(json.dumps({"graph": {"nodes": nodes}})) == [bin_dir]
+
+
 def test_cmake_app_objects_are_shared_with_tests():
     sources = Sources.default(
         MANIFEST,
