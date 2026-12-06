@@ -1130,3 +1130,75 @@ def test_openmp_and_the_gnu_dialect(tmp_path):
     exported = (project / "CMakeLists.txt").read_text()
     assert "find_package(OpenMP REQUIRED COMPONENTS CXX)" in exported
     assert "set(CMAKE_CXX_EXTENSIONS ON)" in exported
+
+
+PACKAGE_FILES = {
+    "cxy.toml": """\
+[package]
+name = "demo"
+version = "1.4.0"
+
+[configure.files.version]
+input = "cmake/version.h.in"
+output = "demo/version.h"
+into = "lib.core"
+
+[lib.core]
+sources = "src/core"
+include = "include"
+shared = true
+defines = ["DEMO_CORE"]
+
+[lib.io]
+sources = "src/io"
+include = "include"
+uses = ["core"]
+
+[bin.tool]
+sources = "apps/tool"
+""",
+    "cmake/version.h.in": '#pragma once\n#define DEMO_VERSION "@PROJECT_VERSION@"\n',
+    "include/core/core.hpp": "#pragma once\nint core_value();\n",
+    "src/core/core.cpp": '#include "core/core.hpp"\nint core_value() { return 41; }\n',
+    "include/io/io.hpp": '#pragma once\n#include "core/core.hpp"\nint io_value();\n',
+    "src/io/io.cpp": '#include "io/io.hpp"\nint io_value() { return core_value() + 1; }\n',
+    "apps/tool/main.cpp": '#include "io/io.hpp"\nint main() { return io_value() == 42 ? 0 : 1; }\n',
+}
+
+PACKAGE_USER_MAIN = """\
+#include <cstdio>
+#include "demo/version.h"
+#include "io/io.hpp"
+#ifndef DEMO_CORE
+#error DEMO_CORE should come from the package
+#endif
+int main() { std::printf("%d %s\\n", io_value(), DEMO_VERSION); }
+"""
+
+
+@pytest.mark.e2e
+def test_package(tmp_path):
+    # A Conan home of its own, so that the package stays out of the usual cache. The
+    # projects have no dependencies, so nothing is downloaded.
+    env = {**os.environ, "CONAN_HOME": str(tmp_path / "conan")}
+    project = tmp_path / "demo"
+    for name, text in PACKAGE_FILES.items():
+        (project / name).parent.mkdir(parents=True, exist_ok=True)
+        (project / name).write_text(text)
+    result = cxy("package", "--no-create", cwd=project, env=env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "def package_info(self):" in (project / "conanfile.py").read_text()
+    result = cxy("package", cwd=project, env=env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Packaged demo/1.4.0" in result.stderr
+
+    user = tmp_path / "use"
+    (user / "src").mkdir(parents=True)
+    (user / "cxy.toml").write_text(
+        '[package]\nname = "use"\nversion = "0.1.0"\n\n[dependencies]\ndemo = "1.4.0"\n'
+    )
+    (user / "src" / "main.cpp").write_text(PACKAGE_USER_MAIN)
+    # A Debug build, which Conan makes from the recipe, since only Release is packaged.
+    result = cxy("run", cwd=user, env=env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.splitlines()[-1] == "42 1.4.0"

@@ -6,7 +6,7 @@ import pytest
 from cxy.core import cmake, conan
 from cxy.core.conan import CMakeInfo
 from cxy.core.errors import CxyError
-from cxy.core.manifest import parse
+from cxy.core.manifest import Kind, parse
 from cxy.core.project import ComponentSources, Sources
 from cxy.core.stamp import Stamp, write_if_changed
 from cxy.core.testing import plan_programs
@@ -558,8 +558,23 @@ def test_install_rules():
     # Others may choose shared libraries in an exported project.
     exported = cmake.cmakelists(static, sources, {})
     assert "BUILD_SHARED_LIBS" in exported and "CMAKE_INSTALL_RPATH" in exported
+    # A library's headers are installed for development, a header-only one's too.
     header_only = cmake.cmakelists(static, Sources.default(static, has_headers=True), {})
-    assert "install(" not in header_only
+    assert "install(TARGETS" not in header_only
+    assert (
+        'install(DIRECTORY "include/"\n'
+        "  DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} COMPONENT development\n"
+        "  FILES_MATCHING\n"
+        '  PATTERN "*.h"\n'
+    ) in header_only
+    # Not a directory without headers, which may not exist.
+    assert "install(DIRECTORY" not in text
+
+
+def test_configured_headers_are_installed():
+    sources = Sources.default(CONFIGURED, lib=("lib/a.cpp",))
+    text = cmake.cmakelists(CONFIGURED, sources, {})
+    assert 'install(DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/configured/app_lib/"' in text
 
 
 CONFIGURED = parse("""
@@ -699,3 +714,110 @@ def test_openmp():
 
     none = parse('[package]\nname = "app"\nversion = "1.0"\n')
     assert "OpenMP" not in cmake.cmakelists(none, Sources.default(none, main="src/main.cpp"), {})
+
+
+PACKAGED = parse("""
+[package]
+name = "demo"
+version = "1.4.0"
+[dependencies]
+fmt = "11.0.2"
+[dev-dependencies]
+catch2 = "3.7.1"
+[configure.files.version]
+input = "cmake/version.h.in"
+output = "demo/version.h"
+into = "lib.core"
+[lib.core]
+sources = "src/core"
+include = "include"
+shared = true
+defines = ["CORE"]
+[lib.io]
+sources = "src/io"
+uses = ["core"]
+openmp = true
+[lib.util]
+sources = "src/util"
+[bin.tool]
+sources = "apps/tool"
+[when.windows.lib.core]
+system-libs = ["ws2_32"]
+[when.linux.dependencies]
+zlib = "1.3.1"
+""")
+
+
+def packaged_sources(manifest, compiled=("core", "io")):
+    found = []
+    for component in manifest.components:
+        if component.kind is Kind.LIBRARY:
+            files = (f"{component.directory}/a.cpp",) if component.name in compiled else ()
+            found.append(ComponentSources(component, files, has_headers=True))
+        else:
+            found.append(ComponentSources(component, main=f"{component.directory}/main.cpp"))
+    return Sources(tuple(found), tests=("tests/a_test.cpp",))
+
+
+def test_package_recipe():
+    sources = packaged_sources(PACKAGED)
+    recipe = conan.conanfile(PACKAGED, standalone=True, sources=sources)
+    ast.parse(recipe)
+    # A shared library and a static one: no shared option to choose both.
+    assert "package_type = 'unknown'" in recipe and "fPIC" not in recipe
+    assert (
+        "exports_sources = 'CMakeLists.txt', 'src/core/*', 'include/*', 'src/io/*', "
+        "'src/util/*', 'apps/tool/*', 'tests/*', 'cmake/version.h.in'"
+    ) in recipe
+    # Those who use a library see its dependencies' headers, as cxy links them publicly.
+    assert "self.requires('fmt/11.0.2', transitive_headers=True)" in recipe
+    assert "self.test_requires('catch2/3.7.1')" in recipe
+    assert "        cmake.install()\n" in recipe
+    # A component for each library, which links what it uses, or the dependencies.
+    assert (
+        "        component = self.cpp_info.components['core']\n"
+        "        component.set_property(\"cmake_target_name\", 'demo::core')\n"
+        "        component.libs = ['core']\n"
+        "        component.requires = ['fmt::fmt']\n"
+        "        if self.settings.os == 'Linux':\n"
+        "            component.requires += ['zlib::zlib']\n"
+        "        component.defines += ['CORE']\n"
+        "        if self.settings.os == 'Windows':\n"
+        "            component.system_libs += ['ws2_32']\n"
+    ) in recipe
+    assert "        component.requires = ['core']\n" in recipe
+    assert "component.cxxflags.append(flag)" in recipe
+    # A header-only library has no library files.
+    assert (
+        "        component = self.cpp_info.components['util']\n"
+        "        component.set_property(\"cmake_target_name\", 'demo::util')\n"
+        "        component.libdirs = []\n"
+        "        component.bindirs = []\n"
+    ) in recipe
+    # Only a standalone recipe with the sources packages the project.
+    assert "package_info" not in conan.conanfile(PACKAGED, standalone=True)
+    assert "package_info" not in conan.conanfile(PACKAGED, sources=sources)
+
+
+def test_package_kinds():
+    static = parse('[package]\nname = "app"\nversion = "1.0"\n')
+    sources = Sources.default(static, lib=("lib/a.cpp",), main="src/main.cpp")
+    recipe = conan.conanfile(
+        static, standalone=True, shared=cmake.shared_default(sources), sources=sources
+    )
+    ast.parse(recipe)
+    assert "package_type = 'library'" in recipe
+    assert 'options = {"shared": [True, False], "fPIC": [True, False]}' in recipe
+    assert "'fPIC': True," in recipe and "def config_options(self):" in recipe
+    # One library needs no components.
+    assert "        self.cpp_info.libs = ['app']\n" in recipe and "components" not in recipe
+
+    header_only = Sources.default(static, has_headers=True)
+    recipe = conan.conanfile(static, standalone=True, sources=header_only)
+    assert "package_type = 'header-library'" in recipe
+    assert "    def package_id(self):\n        self.info.clear()\n" in recipe
+
+    program = Sources.default(static, main="src/main.cpp")
+    recipe = conan.conanfile(static, standalone=True, sources=program)
+    assert "package_type = 'application'" in recipe
+    assert "self.cpp_info.includedirs = []" in recipe

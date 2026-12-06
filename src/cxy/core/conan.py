@@ -6,13 +6,18 @@ from dataclasses import dataclass
 from typing import Any
 
 from cxy.core import conditions
+from cxy.core.conditions import Condition
 from cxy.core.errors import CxyError
-from cxy.core.manifest import Dependency, Manifest, OptionValue
+from cxy.core.manifest import Dependency, Manifest, OptionValue, Settings
+from cxy.core.project import Sources
 
 _STANDALONE_IMPORTS = [
     "from conan.tools.build import check_min_cppstd",
     "from conan.tools.cmake import CMake, cmake_layout",
 ]
+
+# What a package passes on for OpenMP, which the compiler has, by compiler.
+_OPENMP_FLAGS = {"gcc": "-fopenmp", "clang": "-fopenmp", "intel-cc": "-fiopenmp", "msvc": "/openmp"}
 
 
 @dataclass(frozen=True)
@@ -25,13 +30,21 @@ class CMakeInfo:
     """The targets of its components."""
 
 
-def conanfile(manifest: Manifest, *, standalone: bool = False, shared: bool | None = None) -> str:
+def conanfile(
+    manifest: Manifest,
+    *,
+    standalone: bool = False,
+    shared: bool | None = None,
+    sources: Sources | None = None,
+) -> str:
     """Return the conanfile.py text.
 
     A ``standalone`` recipe is for use without cxy, so it carries what cxy would otherwise
     pass on the command line. Unless ``shared`` is None, it also has a ``shared`` option with
-    that default, for those who build it with Conan.
+    that default, for those who build it with Conan. With the project's ``sources`` too, it
+    packages the project, so that ``conan create`` makes a package that others can require.
     """
+    packaging = standalone and sources is not None
     conditional = [c for c in manifest.when if c.dependencies or c.dev_dependencies]
     dependencies = (
         *manifest.dependencies,
@@ -41,6 +54,8 @@ def conanfile(manifest: Manifest, *, standalone: bool = False, shared: bool | No
     )
     offered = standalone and shared is not None
     options: dict[str, OptionValue] = {"shared": bool(shared)} if offered else {}
+    if offered and packaging:
+        options["fPIC"] = True
     options |= {
         f"{dependency.name}/*:{key}": value
         for dependency in dependencies
@@ -55,20 +70,35 @@ def conanfile(manifest: Manifest, *, standalone: bool = False, shared: bool | No
         "class Project(ConanFile):",
         f"    name = {manifest.name!r}",
         f"    version = {manifest.version!r}",
+    ]
+    package = None
+    if packaging and sources is not None:
+        package = _package(manifest, sources, offered=offered)
+    if package is not None:
+        lines.append(f"    package_type = {package.kind!r}")
+    lines += [
         '    settings = "os", "compiler", "build_type", "arch"',
         '    generators = "CMakeDeps", "CMakeToolchain"',
     ]
-    if offered:
+    if package is not None:
+        lines.append(f"    exports_sources = {', '.join(map(repr, package.files))}")
+    if offered and packaging:
+        lines.append('    options = {"shared": [True, False], "fPIC": [True, False]}')
+    elif offered:
         lines.append('    options = {"shared": [True, False]}')
     if options:
         lines.append("    default_options = {")
         lines += [f"        {key!r}: {value!r}," for key, value in options.items()]
         lines.append("    }")
-    requires = _requires("requires", manifest.dependencies)
+    # cxy links a library's dependencies publicly, so those who use it see their headers.
+    public = package is not None and bool(package.libraries)
+    requires = _requires("requires", manifest.dependencies, public=public)
     for c in conditional:
         if c.dependencies:
             requires += [f"        if {conditions.python(c.condition)}:"]
-            requires += [f"    {line}" for line in _requires("requires", c.dependencies)]
+            requires += [
+                f"    {line}" for line in _requires("requires", c.dependencies, public=public)
+            ]
     for name, version in manifest.overrides.items():
         requires.append(f"        self.requires({f'{name}/{version}'!r}, override=True)")
     if requires:
@@ -82,6 +112,17 @@ def conanfile(manifest: Manifest, *, standalone: bool = False, shared: bool | No
             ]
     if test_requires:
         lines += ["", "    def build_requirements(self):", *test_requires]
+    if offered and packaging:
+        lines += [
+            "",
+            "    def config_options(self):",
+            '        if self.settings.os == "Windows":',
+            '            self.options.rm_safe("fPIC")',
+            "",
+            "    def configure(self):",
+            "        if self.options.shared:",
+            '            self.options.rm_safe("fPIC")',
+        ]
     if standalone:
         lines += [
             "",
@@ -98,13 +139,151 @@ def conanfile(manifest: Manifest, *, standalone: bool = False, shared: bool | No
             "        cmake.configure()",
             "        cmake.build()",
         ]
+    if package is not None:
+        lines += _package_methods(manifest, package)
     return "\n".join(lines) + "\n"
 
 
-def _requires(method: str, dependencies: tuple[Dependency, ...]) -> list[str]:
+def _requires(
+    method: str, dependencies: tuple[Dependency, ...], *, public: bool = False
+) -> list[str]:
+    extra = ", transitive_headers=True" if public else ""
     return [
-        f"        self.{method}({d.ref!r}{', force=True' if d.force else ''})" for d in dependencies
+        f"        self.{method}({d.ref!r}{', force=True' if d.force else ''}{extra})"
+        for d in dependencies
     ]
+
+
+@dataclass(frozen=True)
+class _Library:
+    name: str
+    compiled: bool
+    uses: tuple[str, ...]
+    """The project's libraries that it links; if none, it links the dependencies."""
+    settings: Settings
+    conditional: tuple[tuple[Condition, Settings], ...]
+
+
+@dataclass(frozen=True)
+class _Package:
+    kind: str
+    """Conan's package_type."""
+    files: tuple[str, ...]
+    """What exports_sources copies: the files that building the project needs."""
+    libraries: tuple[_Library, ...]
+
+
+def _package(manifest: Manifest, sources: Sources, *, offered: bool) -> _Package:
+    sources = sources.described_by(manifest)
+    names = {found.component.name for found in sources.libraries}
+    libraries = tuple(
+        _Library(
+            found.component.name,
+            bool(found.sources),
+            tuple(name for name in found.component.uses if name in names),
+            found.component.settings,
+            tuple(
+                (conditional.condition, settings)
+                for conditional, settings in manifest.conditional(found.component)
+                if settings
+            ),
+        )
+        for found in sources.libraries
+    )
+    if not libraries:
+        kind = "application"
+    elif not any(library.compiled for library in libraries) and not sources.programs:
+        kind = "header-library"
+    elif offered:
+        kind = "library"  # Static or shared, as the option says.
+    else:
+        kind = "unknown"  # Some of each.
+    files: dict[str, None] = {"CMakeLists.txt": None}
+    for found in sources.components:
+        component = found.component
+        for directory in (component.directory, component.include):
+            if directory is not None:
+                files[f"{directory}/*"] = None
+        if component.directory is None and found.main is not None:
+            files[found.main] = None
+        for _, extra in found.conditional:
+            files.update(dict.fromkeys(extra))
+    if sources.tests:
+        files[f"{manifest.layout.tests}/*"] = None
+    for entry in manifest.configured_files:
+        if entry.input is not None:
+            files[entry.input] = None
+    return _Package(kind, tuple(files), libraries)
+
+
+def _package_methods(manifest: Manifest, package: _Package) -> list[str]:
+    """package(), and package_info(), which tells those who require the package how to use
+    it, as the CMakeLists.txt tells CMake: what each library links and passes on."""
+    lines = [
+        "",
+        "    def package(self):",
+        "        cmake = CMake(self)",
+        "        cmake.install()",
+    ]
+    if package.kind == "header-library":
+        lines += ["", "    def package_id(self):", "        self.info.clear()"]
+    lines += ["", "    def package_info(self):"]
+    libraries = package.libraries
+    if not libraries:
+        return [
+            *lines,
+            "        self.cpp_info.libdirs = []",
+            "        self.cpp_info.includedirs = []",
+        ]
+    single = len(libraries) == 1
+    conditional = [c for c in manifest.when if c.dependencies]
+    for library in libraries:
+        if single:
+            info = "self.cpp_info"
+        else:
+            info = "component"
+            lines += [f"        component = self.cpp_info.components[{library.name!r}]"]
+            target = f"{manifest.name}::{library.name}"
+            lines += [f'        component.set_property("cmake_target_name", {target!r})']
+        if library.compiled:
+            lines += [f"        {info}.libs = [{library.name!r}]"]
+        else:
+            lines += [f"        {info}.libdirs = []", f"        {info}.bindirs = []"]
+        if not single:
+            if library.uses:
+                lines += [f"        {info}.requires = {list(library.uses)!r}"]
+            else:
+                used = [f"{d.name}::{d.name}" for d in manifest.dependencies]
+                lines += [f"        {info}.requires = {used!r}"]
+                for c in conditional:
+                    used = [f"{d.name}::{d.name}" for d in c.dependencies]
+                    lines += [f"        if {conditions.python(c.condition)}:"]
+                    lines += [f"            {info}.requires += {used!r}"]
+        lines += _settings_info(info, library.settings, "        ")
+        for condition, settings in library.conditional:
+            body = _settings_info(info, settings, "            ")
+            if body:
+                lines += [f"        if {conditions.python(condition)}:", *body]
+    return lines
+
+
+def _settings_info(info: str, settings: Settings, indent: str) -> list[str]:
+    """What a library passes on to what uses it: its definitions, the system libraries it
+    links, and OpenMP. Its compiler options are its own."""
+    lines = []
+    if settings.defines:
+        lines += [f"{indent}{info}.defines += {list(settings.defines)!r}"]
+    if settings.system_libs:
+        lines += [f"{indent}{info}.system_libs += {list(settings.system_libs)!r}"]
+    if settings.openmp:
+        lines += [f"{indent}flag = {_OPENMP_FLAGS!r}.get(str(self.settings.compiler))"]
+        lines += [f"{indent}if flag is not None:"]
+        lines += [f"{indent}    {info}.cxxflags.append(flag)"]
+        # Visual C++ links OpenMP's runtime by itself.
+        lines += [f"{indent}if flag is not None and flag.startswith('-'):"]
+        for field in ("sharedlinkflags", "exelinkflags"):
+            lines += [f"{indent}    {info}.{field}.append(flag)"]
+    return lines
 
 
 def read_graph(output: str) -> dict[str, CMakeInfo]:

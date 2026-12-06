@@ -271,6 +271,7 @@ def export(project: Project, options: BuildOptions, force: bool = False) -> None
             project.manifest,
             standalone=True,
             shared=cmake.shared_default(sources, project.manifest),
+            sources=sources,
         ),
         project.root / "CMakeLists.txt": cmake.cmakelists(
             project.manifest, sources, graph, programs=testing.plan(project, sources)
@@ -302,6 +303,46 @@ def export(project: Project, options: BuildOptions, force: bool = False) -> None
             tools.status("Unchanged", path.name)
     # Files that have not been edited since may be replaced without asking.
     write_if_changed(record, json.dumps({path.name: digest(path) for path in files}, indent=4))
+
+
+def package(
+    project: Project,
+    options: BuildOptions,
+    *,
+    force: bool = False,
+    create: bool = True,
+    user: str | None = None,
+    channel: str | None = None,
+) -> None:
+    """Export the project, whose recipe packages it, and have Conan make the package in its
+    cache, from which other projects can require it."""
+    export(project, options, force=force)
+    if not create:
+        return
+    manifest = project.manifest
+    reference = f"{manifest.name}/{manifest.version}"
+    if user is not None:
+        reference += f"@{user}" + (f"/{channel}" if channel is not None else "")
+    elif channel is not None:
+        raise CxyError("--channel needs --user too")
+    arguments = [
+        "create",
+        str(project.root),
+        *_conan_arguments(project, options),
+        *([f"--user={user}"] if user is not None else []),
+        *([f"--channel={channel}"] if channel is not None else []),
+        "--build=missing",
+        # The tests ran with cxy test; a package needs only what it installs.
+        "--conf:host=tools.build:skip_test=True",
+        "--conf:host=tools.cmake.cmaketoolchain:generator=Ninja",
+    ]
+    lock = project.root / "conan.lock"
+    if lock.is_file():
+        # The package itself isn't in the lockfile.
+        arguments += [f"--lockfile={lock}", "--lockfile-partial"]
+    tools.status("Packaging", f"{reference} ({options.build_type})")
+    tools.run("conan", *arguments, cwd=project.root, capture=not options.verbose)
+    tools.status("Packaged", f"{reference}; other projects can now require {manifest.name}")
 
 
 def _export_names(project: Project, graph: Mapping[str, CMakeInfo]) -> dict[str, CMakeInfo]:

@@ -9,7 +9,15 @@ from cxy.core import conan, conditions, configuring, frameworks
 from cxy.core.conan import CMakeInfo
 from cxy.core.conditions import Condition
 from cxy.core.errors import CxyError
-from cxy.core.manifest import Component, Conditional, Dependency, Kind, Manifest, Settings
+from cxy.core.manifest import (
+    HEADER_SUFFIXES,
+    Component,
+    Conditional,
+    Dependency,
+    Kind,
+    Manifest,
+    Settings,
+)
 from cxy.core.project import ComponentSources, Sources
 from cxy.core.testing import TestProgram
 
@@ -273,9 +281,21 @@ def cmakelists(
         out += _all_settings(exe, settings, conditional_settings[exe], scopes)
         out += _link(exe, "PRIVATE", exe_links)
         out.append("")
+    # Public headers, from the directories that have some, and configured ones.
+    header_dirs = [
+        path(found.component.include or found.component.directory or ".")
+        for found in libraries
+        if found.has_headers
+    ]
+    header_dirs += [
+        configured[found.component.target]
+        for found in libraries
+        if found.component.target in configured
+    ]
     out += _install_rules(
         [found.component.target for found in libraries if found.sources],
         [found.component.target for found in executables],
+        list(dict.fromkeys(header_dirs)),
     )
     app_links = [*objects, *(list(library_targets.values()) or dependency_targets)]
     private_dirs = [
@@ -419,11 +439,16 @@ def _configure_files(manifest: Manifest, path: Callable[[str], str]) -> list[str
 
 INSTALL_COMPONENT = "runtime"
 """What ``cmake --install --component runtime`` installs: the programs, and the shared
-libraries they need. Static and import libraries are in the "development" component."""
+libraries they need. Static and import libraries, and the libraries' headers, are in the
+"development" component."""
+
+_INSTALLED_HEADERS = sorted({*HEADER_SUFFIXES, ".inl", ".ipp", ".tpp"})
 
 
-def _install_rules(libraries: Sequence[str], programs: Sequence[str]) -> list[str]:
-    if not libraries and not programs:
+def _install_rules(
+    libraries: Sequence[str], programs: Sequence[str], header_dirs: Sequence[str] = ()
+) -> list[str]:
+    if not libraries and not programs and not header_dirs:
         return []
     out: list[str] = []
     if programs:
@@ -442,6 +467,17 @@ def _install_rules(libraries: Sequence[str], programs: Sequence[str]) -> list[st
                 f"LIBRARY DESTINATION ${{CMAKE_INSTALL_LIBDIR}} COMPONENT {INSTALL_COMPONENT}",
                 "  NAMELINK_COMPONENT development",
                 "ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT development",
+            ],
+        )
+    for directory in header_dirs:
+        # The headers that #include names relative to the directory, as it is searched.
+        out += _call(
+            "install",
+            ["DIRECTORY", directory[:-1] + '/"'],
+            [
+                "DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} COMPONENT development",
+                "FILES_MATCHING",
+                *(f'PATTERN "*{suffix}"' for suffix in _INSTALLED_HEADERS),
             ],
         )
     return [*out, ""]

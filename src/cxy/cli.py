@@ -39,6 +39,11 @@ app.command(
     name="export",
     help="Write Conan and CMake files for building without cxy.",
 )
+app.command(
+    "cxy.commands.package:package",
+    name="package",
+    help="Make a Conan package of the project, which other projects can require.",
+)
 app.command("cxy.commands.fmt:fmt", name="fmt", help="Format C++, CMake and Conan files.")
 app.command(
     "cxy.commands.lint:lint", name="lint", help="Find problems in C++, CMake and Conan files."

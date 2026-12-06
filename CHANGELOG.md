@@ -4,6 +4,12 @@
 
 ### Added
 
+- `cxy package` makes a Conan package of the project, which other projects can require: it
+  exports the project and runs `conan create`. The exported `conanfile.py` packages the project,
+  with a Conan component for each library that requires what the library links and passes on
+  its definitions, system libraries and OpenMP, and `shared` and `fPIC` options. The exported
+  `CMakeLists.txt` installs the libraries' headers, configured ones included, in the
+  `development` component.
 - `docs/examples.md`, example projects with their trees and `cxy.toml` files, from the fewest
   settings to dependencies, tests, `[when]` tables and configured files.
 - `[configure.files.NAME]` and `[configure.values]` declare headers that CMake's `configure_file`

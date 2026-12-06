@@ -14,6 +14,7 @@ Conan/CMake format so you can share it with people that don't want to use it.
 - Interop with non-cxy projects. 
    - `cxy import` reads the CMake and Conan configuration for an existing project and writes `cxy.toml` file that can be used to build with `cxy`.
    - `cxy export` writes `CMakeLists.txt` and `conanfile.py` that can be used to build the project without `cxy`.
+   - `cxy package` makes a Conan package of the project, which other projects, with cxy or without, can require.
    - `cxy import --update` re-imports a project and merges changes into an existing `cxy.toml`.
    - This is essential for my use case (working with non `cxy` users) and a requirement for any tool that want to gain adoption in this space in my opinion.
 
@@ -473,7 +474,8 @@ cxy install --prefix /opt/app # or elsewhere
   programs find them there.
 - CMake does the installing, with `install()` rules in the generated `CMakeLists.txt`, so an
   exported project installs the same way: `cmake --install build/Release --prefix ...`. Static
-  and import libraries are in its `development` component, which `cxy install` leaves out.
+  and import libraries and the libraries' headers are in its `development` component, which
+  `cxy install` leaves out.
 - Shared libraries from Conan packages are not installed. Packages are static by default; cxy
   warns when one is shared.
 - Nothing is recorded for uninstalling yet; CMake lists what it installed in
@@ -609,6 +611,33 @@ If the project has a compiled library, the recipe has a `shared` option, which d
 another one, or delete it, to change this.
 
 Source files are listed explicitly, so export again after adding or removing any.
+
+## Packaging
+
+```sh
+cxy package                       # a Release package in Conan's cache
+cxy package --user me --channel stable
+cxy package --no-create           # only write the files, for conan create
+```
+
+`cxy package` exports the project, whose `conanfile.py` also packages it, and runs `conan create`
+on it. Conan builds the project from the exported files in its cache, without the tests, which
+`cxy test` runs, and other projects can then require it, as `demo = "1.4.0"` in a `cxy.toml` or
+`demo/1.4.0` in a recipe. Conan can build it again for other settings, such as a Debug build or
+another compiler, with `--build=missing`, and `conan upload` shares it through a remote.
+
+- The package has the programs, the libraries, and the headers of the libraries' include
+  directories, configured ones included, all in `include/`.
+- Each library is a Conan component, `demo::core` for `[lib.core]`, which requires the
+  libraries it uses, or else the dependencies, and passes on its definitions, system libraries
+  and OpenMP, also from `[when]` tables. `demo::demo` is all of them. A project with one library
+  has no components.
+- The dependencies' headers are visible to those who use the package, as cxy links a
+  library's dependencies publicly.
+- The recipe has `shared` and `fPIC` options when the libraries are all of one kind, as in
+  export.
+- OpenMP is passed on as the compiler's flag, for GCC, Clang, Intel's compiler and Visual C++.
+  Apple's Clang has none.
 
 ## Tools
 

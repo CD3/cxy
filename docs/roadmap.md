@@ -67,18 +67,19 @@ the programs and the project's shared libraries, to `~/.local` or `--prefix`. Wh
 - Shared libraries from Conan packages, which are not installed; Conan's `runtime_deploy`
   deployer, or CMake's `install(RUNTIME_DEPENDENCY_SET)`, could copy them.
 - Uninstalling, from CMake's `install_manifest.txt`.
-- Headers, static libraries and CMake package files, in the `development` component, which
-  `cxy package` would need anyway.
+- An option to install the `development` component, which has the headers and static
+  libraries now, for a library's users; it would want CMake package files too.
 
 ## Package command
 
-`cxy package`: write a Conan recipe that packages the project, so other projects can require it,
-and optionally run `conan create`.
+Done: `cxy package` exports the project, whose recipe now packages it, with a component for each
+library, and runs `conan create`. What is left:
 
-- It builds on `cxy export`'s standalone `conanfile.py`, adding `package()`, `package_info()`,
-  `exports_sources` and the components that `[lib.NAME]` tables describe.
-- Libraries then need installed headers and CMake config files, which the install command needs
-  as well.
+- CMake package files (`install(EXPORT)`, a config file and a version file), with
+  `$<BUILD_INTERFACE:…>` around the include directories, so that `cxy install --dev` can install
+  a library for CMake projects that don't use Conan.
+- A `test_package` that checks that a consumer can find and link the package.
+- Uploading, which `conan upload` does now.
 
 ## A build script from export
 
