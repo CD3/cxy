@@ -523,3 +523,35 @@ def test_openmp():
     assert manifest.resolve({"compiler": "gcc"}).build.openmp
     with pytest.raises(CxyError, match=r"build\.openmp must be"):
         parse('[package]\nname = "app"\nversion = "1.0"\n[build]\nopenmp = "yes"\n')
+
+
+def test_package_metadata():
+    manifest = parse(
+        '[package]\nname = "demo"\nversion = "1.0"\ndescription = "A demo"\nlicense = "MIT"\n'
+        'repository = "https://github.com/me/demo.git"\ntopics = ["a", "b"]\n'
+        'license-files = ["LICENSE", "NOTICE"]\n'
+    )
+    metadata = manifest.metadata
+    assert metadata.description == "A demo" and metadata.license == "MIT"
+    assert metadata.topics == ("a", "b") and metadata.license_files == ("LICENSE", "NOTICE")
+    # A GitHub repository's release archives, by tag.
+    assert metadata.source_url("1.0") == "https://github.com/me/demo/archive/refs/tags/v1.0.tar.gz"
+    other = parse(
+        '[package]\nname = "demo"\nversion = "1.0"\nrepository = "https://example.com/demo"\n'
+    )
+    assert other.metadata.source_url("1.0") is None
+    given = parse(
+        '[package]\nname = "demo"\nversion = "1.0"\n'
+        'source = "https://example.com/demo-{version}.zip"\n'
+    )
+    assert given.metadata.source_url("2.1") == "https://example.com/demo-2.1.zip"
+    assert parse('[package]\nname = "demo"\nversion = "1.0"\n').metadata.license is None
+
+
+def test_package_metadata_errors():
+    with pytest.raises(CxyError, match=r"package.source must contain \{version\}"):
+        parse('[package]\nname = "demo"\nversion = "1.0"\nsource = "https://example.com/a"\n')
+    with pytest.raises(CxyError, match=r"package\.topics must be a list"):
+        parse('[package]\nname = "demo"\nversion = "1.0"\ntopics = "a"\n')
+    with pytest.raises(CxyError, match="unknown key 'authors'"):
+        parse('[package]\nname = "demo"\nversion = "1.0"\nauthors = ["me"]\n')

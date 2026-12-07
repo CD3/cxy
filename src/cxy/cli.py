@@ -44,6 +44,16 @@ app.command(
     name="package",
     help="Make a Conan package of the project, which other projects can require.",
 )
+app.command(
+    "cxy.commands.package:test_package",
+    name="test-package",
+    help="Test the project's package in Conan's cache again.",
+)
+app.command(
+    "cxy.commands.recipe:recipe",
+    name="recipe",
+    help="Add the project's version to an index of Conan recipes, as conan-center-index.",
+)
 app.command("cxy.commands.fmt:fmt", name="fmt", help="Format C++, CMake and Conan files.")
 app.command(
     "cxy.commands.lint:lint", name="lint", help="Find problems in C++, CMake and Conan files."

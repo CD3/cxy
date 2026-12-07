@@ -31,7 +31,8 @@ class Formatter:
         target = name if self.stdin else path
         result = subprocess.run(
             [*command, *self.arguments, str(target), *(["-"] if self.stdin else [])],
-            cwd=target.parent,
+            # A file that is still to be written may be in a directory that is too.
+            cwd=next((d for d in target.parents if d.is_dir()), None),
             # An empty input, rather than none, stops a tool from waiting on the terminal.
             input=text if self.stdin else b"",
             capture_output=True,

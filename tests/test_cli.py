@@ -1,9 +1,11 @@
+import hashlib
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 
 import pytest
 
@@ -1191,6 +1193,26 @@ def test_package(tmp_path):
     result = cxy("package", cwd=project, env=env)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Packaged demo/1.4.0" in result.stderr
+    # The test_package that cxy writes is a build file, not one of the project's.
+    assert not (project / "test_package").exists()
+    assert (project / "build" / "cxy" / "test_package" / "test_package.cpp").is_file()
+    result = cxy("test-package", cwd=project, env=env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Tested demo/1.4.0" in result.stderr
+    # A project's own test_package is used instead.
+    own = project / "test_package"
+    shutil.copytree(
+        project / "build" / "cxy" / "test_package",
+        own,
+        ignore=shutil.ignore_patterns("build*", "CMakeUserPresets.json"),
+    )
+    (own / "test_package.cpp").write_text(
+        '#include <cstdio>\n#include <core/core.hpp>\nint main() { std::puts("own test"); }\n'
+    )
+    result = cxy("test-package", "--verbose", cwd=project, env=env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "own test" in result.stdout + result.stderr
+    shutil.rmtree(own)
 
     user = tmp_path / "use"
     (user / "src").mkdir(parents=True)
@@ -1202,3 +1224,38 @@ def test_package(tmp_path):
     result = cxy("run", cwd=user, env=env)
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout.splitlines()[-1] == "42 1.4.0"
+
+
+@pytest.mark.e2e
+def test_recipe(tmp_path):
+    env = {**os.environ, "CONAN_HOME": str(tmp_path / "conan")}
+    project = tmp_path / "demo"
+    for name, text in PACKAGE_FILES.items():
+        (project / name).parent.mkdir(parents=True, exist_ok=True)
+        (project / name).write_text(text)
+    (project / "LICENSE").write_text("MIT License\n")
+    manifest = project / "cxy.toml"
+    result = cxy("recipe", str(tmp_path / "index"), cwd=project, env=env)
+    assert result.returncode != 0
+    assert "needs package.description and package.license" in result.stderr
+    manifest.write_text(
+        manifest.read_text().replace(
+            'version = "1.4.0"\n', 'version = "1.4.0"\ndescription = "A demo"\nlicense = "MIT"\n'
+        )
+    )
+    # A release's source archive, as a forge serves it: the files in a folder of their own.
+    archive = tmp_path / "demo-1.4.0.tar.gz"
+    with tarfile.open(archive, "w:gz") as tar:
+        tar.add(project, arcname="demo-1.4.0")
+    source = (tmp_path / "demo-{version}.tar.gz").as_uri().replace("%7B", "{").replace("%7D", "}")
+    result = cxy(
+        "recipe", str(tmp_path / "index"), "--source", source, "--create", cwd=project, env=env
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Packaged demo/1.4.0" in result.stderr
+    recipe = tmp_path / "index" / "recipes" / "demo"
+    assert '"1.4.0":\n    folder: all' in (recipe / "config.yml").read_text()
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    assert digest in (recipe / "all" / "conandata.yml").read_text()
+    assert (recipe / "all" / "cmake" / "1.4.0" / "CMakeLists.txt").is_file()
+    assert (recipe / "all" / "test_package" / "test_package.cpp").is_file()

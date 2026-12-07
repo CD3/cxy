@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from cxy.core import cmake, conan
+from cxy.core import cmake, conan, index, test_package
 from cxy.core.conan import CMakeInfo
 from cxy.core.errors import CxyError
 from cxy.core.manifest import Kind, parse
@@ -841,3 +841,121 @@ def test_package_kinds():
     recipe = conan.conanfile(static, standalone=True, sources=program)
     assert "package_type = 'application'" in recipe
     assert "self.cpp_info.includedirs = []" in recipe
+
+
+DESCRIBED = parse("""
+[package]
+name = "my-lib"
+version = "2.0.0"
+description = "A library"
+license = "MIT"
+homepage = "https://example.com"
+repository = "https://github.com/me/my-lib"
+topics = ["maths", "fast"]
+[dependencies]
+fmt = "11.0.2"
+[dev-dependencies]
+catch2 = "3.7.1"
+""")
+
+
+def test_recipe_metadata_and_licenses():
+    sources = Sources.default(DESCRIBED, lib=("lib/a.cpp",), tests=("tests/a.cpp",))
+    recipe = conan.conanfile(DESCRIBED, standalone=True, sources=sources, licenses=["LICENSE"])
+    ast.parse(recipe)
+    assert "    description = 'A library'\n    license = 'MIT'\n" in recipe
+    # Without an index, the recipe's own URL is the repository's.
+    assert "    url = 'https://github.com/me/my-lib'\n" in recipe
+    assert "    homepage = 'https://example.com'\n" in recipe
+    assert "    topics = ('maths', 'fast')\n" in recipe
+    assert "'LICENSE'" in recipe.split("exports_sources = ")[1].splitlines()[0]
+    assert "        copy(self, 'LICENSE', self.source_folder, licenses)\n" in recipe
+    assert recipe.startswith("import os\n")
+
+
+def test_index_recipe():
+    sources = Sources.default(DESCRIBED, lib=("lib/a.cpp",), tests=("tests/a.cpp",))
+    recipe = conan.conanfile(
+        DESCRIBED,
+        standalone=True,
+        shared=cmake.shared_default(sources),
+        sources=sources,
+        licenses=["LICENSE"],
+        index=conan.Index(),
+    )
+    ast.parse(recipe)
+    assert "class MyLibConan(ConanFile):" in recipe
+    assert 'required_conan_version = ">=2.0"' in recipe
+    # The index gives the version, and conandata.yml the sources.
+    assert "    version =" not in recipe and "exports_sources" not in recipe
+    assert f"    url = {conan.CONAN_CENTER_INDEX!r}\n" in recipe
+    assert (
+        '        get(self, **self.conan_data["sources"][self.version], strip_root=True)\n' in recipe
+    )
+    assert '            os.path.join(self.recipe_folder, "cmake", str(self.version)),\n' in recipe
+    assert "apply_conandata_patches(self)" in recipe and "export_conandata_patches(self)" in recipe
+    assert 'cmake_layout(self, src_folder="src")' in recipe
+    # No tests are built.
+    assert "catch2" not in recipe and "test_requires" not in recipe
+    assert "self.requires('fmt/11.0.2', transitive_headers=True)" in recipe
+
+    upstream = conan.conanfile(
+        DESCRIBED, standalone=True, sources=sources, index=conan.Index(upstream_cmake=True)
+    )
+    ast.parse(upstream)
+    assert "CMakeLists.txt" not in upstream
+    assert "export_conandata_patches(self)" in upstream
+
+
+def test_test_package(tmp_path):
+    for name in ("include/a/a.hpp", "include/core/core.hpp", "include/core/detail/x.hpp"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("")
+    (tmp_path / "src/io").mkdir(parents=True)
+    (tmp_path / "src/io/io.hpp").write_text("")
+    sources = packaged_sources(PACKAGED)
+    headers = test_package.headers(tmp_path, PACKAGED, sources)
+    # The header named after the library, and none for one whose headers are missing.
+    assert headers == {"core": "core/core.hpp", "io": "io.hpp"}
+    files = test_package.files(PACKAGED, sources, headers)
+    assert set(files) == {
+        "test_package/conanfile.py",
+        "test_package/CMakeLists.txt",
+        "test_package/test_package.cpp",
+    }
+    ast.parse(files["test_package/conanfile.py"])
+    assert "find_package(demo REQUIRED CONFIG)" in files["test_package/CMakeLists.txt"]
+    assert (
+        "target_link_libraries(test_package PRIVATE demo::core demo::io demo::util)"
+        in files["test_package/CMakeLists.txt"]
+    )
+    assert files["test_package/test_package.cpp"].startswith(
+        "#include <core/core.hpp>\n#include <io.hpp>\n\nint main"
+    )
+
+    single = parse('[package]\nname = "app"\nversion = "1.0"\nstd = 17\n')
+    library = Sources.default(single, lib=("lib/a.cpp",))
+    text = test_package.files(single, library, {})["test_package/CMakeLists.txt"]
+    assert "PRIVATE app::app)" in text and "cxx_std_17" in text
+    # A package of programs alone has no test.
+    assert test_package.files(single, Sources.default(single, main="src/main.cpp"), {}) == {}
+
+
+def test_index_files():
+    config = index.config(None, "1.10", "all")
+    assert config == 'versions:\n  "1.10":\n    folder: all\n'
+    config = index.config(config, "2.0.0", "2.x")
+    # The newest first, and versions that YAML would read as numbers stay strings.
+    assert config.index('"2.0.0"') < config.index('"1.10"') and 'folder: "2.x"' in config
+    assert index.folder_versions(config, "all") == ["1.10"]
+    data = index.conandata(
+        'sources:\n  "1.0":\n    url: "a"\n    sha256: "b"\npatches:\n  "1.0":\n'
+        '    - patch_file: "patches/fix.patch"\n',
+        "1.1",
+        "https://example.com/1.1.tar.gz",
+        "c",
+    )
+    assert '  "1.1":\n    url: "https://example.com/1.1.tar.gz"\n    sha256: c\n' in data
+    assert 'patch_file: "patches/fix.patch"' in data
+    with pytest.raises(CxyError, match="mapping"):
+        index.config("- a\n", "1.0", "all")

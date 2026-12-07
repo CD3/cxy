@@ -78,8 +78,11 @@ library, and runs `conan create`. What is left:
 - CMake package files (`install(EXPORT)`, a config file and a version file), with
   `$<BUILD_INTERFACE:…>` around the include directories, so that `cxy install --dev` can install
   a library for CMake projects that don't use Conan.
-- A `test_package` that checks that a consumer can find and link the package.
 - Uploading, which `conan upload` does now.
+- `cxy package --shared` and the like, to package other variants than the default one.
+- `cxy import` could read the description, license, homepage and topics from a recipe.
+
+Also done: a generated `test_package`, and `cxy recipe` for indexes of recipes.
 
 ## A build script from export
 

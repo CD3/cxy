@@ -194,6 +194,44 @@ class Component:
 
 
 @dataclass(frozen=True)
+class Metadata:
+    """What [package] says about the project for those who find its package, which a recipe
+    carries, and where its releases can be downloaded."""
+
+    description: str | None = None
+    license: str | None = None
+    """An SPDX expression, such as "MIT" or "Apache-2.0"."""
+    homepage: str | None = None
+    repository: str | None = None
+    topics: tuple[str, ...] = ()
+    license_files: tuple[str, ...] | None = None
+    """Patterns, relative to the project root; if None, the root's LICENSE and COPYING files."""
+    source: str | None = None
+    """The URL of a release's source archive, with {version} for the version."""
+
+    def source_url(self, version: str) -> str | None:
+        """Where the source archive of a version is, by default a GitHub repository's tag
+        v{version}."""
+        template = self.source
+        if template is None and self.repository is not None:
+            repository = self.repository.rstrip("/").removesuffix(".git")
+            if repository.startswith("https://github.com/"):
+                template = f"{repository}/archive/refs/tags/v{{version}}.tar.gz"
+        return None if template is None else template.replace("{version}", version)
+
+
+METADATA_KEYS = {
+    "description",
+    "license",
+    "homepage",
+    "repository",
+    "topics",
+    "license-files",
+    "source",
+}
+
+
+@dataclass(frozen=True)
 class Manifest:
     name: str
     version: str
@@ -233,6 +271,8 @@ class Manifest:
     """The variables that configured files use, from [configure.values]."""
     configured_files: tuple[ConfiguredFile, ...] = ()
     """From [configure.files], with each entry after the one it reads."""
+    metadata: Metadata = Metadata()
+    """What a package's recipe says about the project."""
     declared: "Manifest | None" = field(default=None, compare=False, repr=False)
     """For a manifest whose conditions are resolved, the manifest as written."""
 
@@ -380,7 +420,7 @@ def parse(text: str) -> Manifest:
         "top level",
     )
     package = _table(data, "package")
-    _known(package, {"name", "version", "std"}, "[package]")
+    _known(package, {"name", "version", "std", *METADATA_KEYS}, "[package]")
     name = _string(package.get("name"), "package.name")
     check_name(name)
     std, extensions = _standard(package.get("std", 20))
@@ -422,6 +462,7 @@ def parse(text: str) -> Manifest:
         libraries=libraries,
         programs=programs,
         when=_conditionals(_table(data, "when"), name, layout, libraries, programs),
+        metadata=_metadata(package),
     )
     values, files = _configure(_table(data, "configure"), manifest.components, manifest)
     manifest = replace(manifest, configure_values=values, configured_files=files)
@@ -429,6 +470,29 @@ def parse(text: str) -> Manifest:
     _check_conditional_dependencies(manifest)
     _check_conditional_components(manifest)
     return manifest
+
+
+def _metadata(package: Mapping[str, Any]) -> Metadata:
+    def text(key: str) -> str | None:
+        value = package.get(key)
+        return None if value is None else _string(value, f"package.{key}")
+
+    source = text("source")
+    if source is not None and "{version}" not in source:
+        raise CxyError(
+            "package.source must contain {version}, where each release's version goes, as in "
+            '"https://example.com/demo-{version}.tar.gz"'
+        )
+    files = package.get("license-files")
+    return Metadata(
+        description=text("description"),
+        license=text("license"),
+        homepage=text("homepage"),
+        repository=text("repository"),
+        topics=_strings(package.get("topics", []), "package.topics"),
+        license_files=None if files is None else _strings(files, "package.license-files"),
+        source=source,
+    )
 
 
 def is_definition(text: str) -> bool:

@@ -9,7 +9,18 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from cxy.core import closure, cmake, conan, configuring, formatting, imported, testing, tools
+from cxy.core import (
+    closure,
+    cmake,
+    conan,
+    configuring,
+    formatting,
+    imported,
+    index,
+    test_package,
+    testing,
+    tools,
+)
 from cxy.core import lock as locks
 from cxy.core import manifest as manifests
 from cxy.core import options as package_options
@@ -274,6 +285,7 @@ def export(project: Project, options: BuildOptions, force: bool = False) -> None
             standalone=True,
             shared=cmake.shared_default(sources, project.manifest),
             sources=sources,
+            licenses=license_files(project),
         ),
         project.root / "CMakeLists.txt": cmake.cmakelists(
             project.manifest, sources, graph, programs=testing.plan(project, sources)
@@ -290,9 +302,9 @@ def export(project: Project, options: BuildOptions, force: bool = False) -> None
         if path.exists():
             current = path.read_text(encoding="utf-8", errors="replace")
             # Unformatted files are ours too, from before the formatter was available.
-            ours = digest(path) == exported.get(path.name)
+            ours = digest(path) == exported.get(_key(project, path))
             if not ours and current not in (text, formatted):
-                conflicts.append(path.name)
+                conflicts.append(_key(project, path))
     if conflicts and not force:
         raise CxyError(
             f"{' and '.join(conflicts)} would be replaced, but cxy did not write what is there "
@@ -300,11 +312,66 @@ def export(project: Project, options: BuildOptions, force: bool = False) -> None
         )
     for path, text in files.items():
         if write_if_changed(path, text):
-            tools.status("Wrote", path.name)
+            tools.status("Wrote", _key(project, path))
         else:
-            tools.status("Unchanged", path.name)
+            tools.status("Unchanged", _key(project, path))
     # Files that have not been edited since may be replaced without asking.
-    write_if_changed(record, json.dumps({path.name: digest(path) for path in files}, indent=4))
+    write_if_changed(record, json.dumps({_key(project, p): digest(p) for p in files}, indent=4))
+
+
+def _key(project: Project, path: Path) -> str:
+    return path.relative_to(project.root).as_posix()
+
+
+def _generated_test_package(project: Project, sources: Sources) -> dict[str, str]:
+    """The files of the test_package that cxy writes, by path relative to its folder."""
+    files = test_package.files(
+        project.manifest,
+        sources,
+        test_package.headers(project.root, project.manifest, sources),
+    )
+    prefix = f"{test_package.FOLDER}/"
+    return {key.removeprefix(prefix): text for key, text in files.items()}
+
+
+def _test_folder(project: Project, sources: Sources | None = None) -> Path | None:
+    """The test_package that tests the package: the project's own, in its root, or else one
+    that cxy writes in the build directory. None if there is none: a package of programs
+    alone has no test that cxy can write."""
+    own = project.root / test_package.FOLDER
+    if (own / "conanfile.py").is_file():
+        return own
+    files = _generated_test_package(project, sources or project.sources())
+    if not files:
+        return None
+    create_build_dir(project)
+    folder = project.build_dir / test_package.FOLDER
+    for key, text in files.items():
+        write_if_changed(folder / key, text)
+    return folder
+
+
+def _reference(project: Project, user: str | None, channel: str | None) -> str:
+    manifest = project.manifest
+    reference = f"{manifest.name}/{manifest.version}"
+    if user is not None:
+        reference += f"@{user}" + (f"/{channel}" if channel is not None else "")
+    elif channel is not None:
+        raise CxyError("--channel needs --user too")
+    return reference
+
+
+def license_files(project: Project) -> list[str]:
+    """The patterns of the files that a package carries as its licenses: those that
+    package.license-files gives, or the root's LICENSE and COPYING files."""
+    given = project.manifest.metadata.license_files
+    if given is not None:
+        return list(given)
+    return sorted(
+        path.name
+        for path in project.root.iterdir()
+        if path.is_file() and path.name.upper().startswith(("LICENSE", "LICENCE", "COPYING"))
+    )
 
 
 def package(
@@ -313,20 +380,18 @@ def package(
     *,
     force: bool = False,
     create: bool = True,
+    test: bool = True,
     user: str | None = None,
     channel: str | None = None,
 ) -> None:
     """Export the project, whose recipe packages it, and have Conan make the package in its
-    cache, from which other projects can require it."""
+    cache, from which other projects can require it, and test it with the test_package."""
+    manifest = project.manifest
+    reference = _reference(project, user, channel)
     export(project, options, force=force)
     if not create:
         return
-    manifest = project.manifest
-    reference = f"{manifest.name}/{manifest.version}"
-    if user is not None:
-        reference += f"@{user}" + (f"/{channel}" if channel is not None else "")
-    elif channel is not None:
-        raise CxyError("--channel needs --user too")
+    folder = _test_folder(project) if test else None
     arguments = [
         "create",
         str(project.root),
@@ -337,6 +402,8 @@ def package(
         # The tests ran with cxy test; a package needs only what it installs.
         "--conf:host=tools.build:skip_test=True",
         "--conf:host=tools.cmake.cmaketoolchain:generator=Ninja",
+        # An empty one tests nothing.
+        f"--test-folder={folder or ''}",
     ]
     lock = project.root / "conan.lock"
     if lock.is_file():
@@ -345,6 +412,185 @@ def package(
     tools.status("Packaging", f"{reference} ({options.build_type})")
     tools.run("conan", *arguments, cwd=project.root, capture=not options.verbose)
     tools.status("Packaged", f"{reference}; other projects can now require {manifest.name}")
+
+
+def test_packaged(
+    project: Project,
+    options: BuildOptions,
+    *,
+    user: str | None = None,
+    channel: str | None = None,
+) -> None:
+    """Test the package in Conan's cache, which cxy package made, with the test_package,
+    without making the package again."""
+    reference = _reference(project, user, channel)
+    folder = _test_folder(project)
+    if folder is None:
+        raise CxyError(
+            f"nothing to test: a package of programs alone has no test that cxy can write; "
+            f"write one in {test_package.FOLDER}/"
+        )
+    arguments = [
+        "test",
+        str(folder),
+        reference,
+        *_conan_arguments(project, options),
+        "--conf:host=tools.cmake.cmaketoolchain:generator=Ninja",
+    ]
+    lock = project.root / "conan.lock"
+    if lock.is_file():
+        arguments += [f"--lockfile={lock}", "--lockfile-partial"]
+    tools.status("Testing", f"{reference} ({options.build_type})")
+    try:
+        tools.run("conan", *arguments, cwd=project.root, capture=not options.verbose)
+    except CxyError as error:
+        raise CxyError(
+            f"{error}; if {reference} is not in Conan's cache for this build, make it with "
+            f"cxy package{' --debug' if not options.release else ''}"
+        ) from error
+    tools.status("Tested", reference)
+
+
+def recipe(
+    project: Project,
+    options: BuildOptions,
+    root: Path,
+    *,
+    folder: str = "all",
+    url: str = conan.CONAN_CENTER_INDEX,
+    source: str | None = None,
+    sha256: str | None = None,
+    upstream_cmake: bool = False,
+    force: bool = False,
+    create: bool = False,
+) -> None:
+    """Add the project's version to an index of recipes laid out as conan-center-index is,
+    under ``root``, with a recipe that downloads the version's sources."""
+    manifest = project.manifest
+    metadata = manifest.metadata
+    version = manifest.version
+    if missing := [key for key in ("description", "license") if getattr(metadata, key) is None]:
+        raise CxyError(f"a recipe for an index needs package.{' and package.'.join(missing)}")
+    source = source.replace("{version}", version) if source else metadata.source_url(version)
+    if source is None:
+        raise CxyError(
+            "cxy does not know where the sources of a release are: set package.source to the "
+            'URL of its archive, as in "https://example.com/demo-{version}.tar.gz", set '
+            "package.repository to its GitHub repository, whose tags are v{version}, or use "
+            "--source"
+        )
+    licenses = license_files(project)
+    if not licenses:
+        raise CxyError(
+            "a recipe for an index needs a license file: add a LICENSE file, or set "
+            "package.license-files"
+        )
+    sources = project.sources()
+    directory = _prepare(project, options, sources)
+    graph = _export_names(project, _install(_for_host(project, options), options, directory))
+
+    base = root / "recipes" / manifest.name
+    target = base / folder
+    # What the versions in the folder share, and what is this version's own.
+    shared = {
+        target / "conanfile.py": conan.conanfile(
+            manifest,
+            standalone=True,
+            shared=cmake.shared_default(sources, manifest),
+            sources=sources,
+            licenses=licenses,
+            index=conan.Index(url, upstream_cmake),
+        )
+    }
+    tests = _own_test_package(project) or _generated_test_package(project, sources)
+    shared |= {target / test_package.FOLDER / key: text for key, text in tests.items()}
+    own = {}
+    if not upstream_cmake:
+        # The CMakeLists.txt names the sources, which differ between versions.
+        own[target / "cmake" / version / "CMakeLists.txt"] = cmake.cmakelists(
+            manifest, sources, graph
+        )
+    for path, text in (*shared.items(), *own.items()):
+        key = f"recipe/{path.relative_to(base).as_posix()}"
+        if path in shared:
+            shared[path] = _format_export(project, path, text, key)
+        else:
+            own[path] = _format_export(project, path, text, key)
+
+    config = base / "config.yml"
+    config_text = config.read_text(encoding="utf-8") if config.is_file() else None
+    others = [v for v in index.folder_versions(config_text, folder) if v != version]
+    changed = [
+        path.relative_to(root).as_posix()
+        for path, text in shared.items()
+        if path.is_file() and path.read_text(encoding="utf-8", errors="replace") != text
+    ]
+    if changed and others and not force:
+        raise CxyError(
+            f"{' and '.join(changed)} would change, but {', '.join(others)} "
+            f"{'uses' if len(others) == 1 else 'use'} the recipe in {folder}/ too: use "
+            f"--folder to give {version} a folder of its own, or --force to change it for "
+            "them all"
+        )
+    if sha256 is None:
+        tools.status("Downloading", source)
+        sha256 = index.sha256(source)
+    data = target / "conandata.yml"
+    files = {
+        config: index.config(config_text, version, folder),
+        data: index.conandata(
+            data.read_text(encoding="utf-8") if data.is_file() else None, version, source, sha256
+        ),
+        **shared,
+        **own,
+    }
+    for path, text in files.items():
+        verb = "Wrote" if write_if_changed(path, text) else "Unchanged"
+        tools.status(verb, tools.relative(path))
+    if upstream_cmake:
+        tools.status(
+            "Note",
+            f"the recipe builds with the CMakeLists.txt in the source archive of {version}, "
+            "which cxy export writes",
+        )
+    if create:
+        tools.status("Packaging", f"{manifest.name}/{version} from {tools.relative(target)}")
+        arguments = [
+            "create",
+            str(target),
+            f"--version={version}",
+            *_conan_arguments(project, options),
+            "--build=missing",
+        ]
+        tools.run("conan", *arguments, cwd=project.root, capture=not options.verbose)
+        tools.status("Packaged", f"{manifest.name}/{version}")
+    else:
+        tools.status(
+            "Note",
+            f"test it with: conan create {tools.relative(target)} --version {version}",
+        )
+    tools.status(
+        "Note",
+        f"use the index with: conan remote add NAME {tools.relative(root)} "
+        "--type=local-recipes-index",
+    )
+
+
+def _own_test_package(project: Project) -> dict[str, str]:
+    """The files of the project's own test_package, by path relative to its folder, without
+    what building it leaves."""
+    folder = project.root / test_package.FOLDER
+    if not (folder / "conanfile.py").is_file():
+        return {}
+    files = {}
+    for path in sorted(folder.rglob("*")):
+        relative = path.relative_to(folder)
+        if not path.is_file() or relative.parts[0].startswith("build"):
+            continue
+        if relative.name == "CMakeUserPresets.json":
+            continue
+        files[relative.as_posix()] = path.read_text(encoding="utf-8")
+    return files
 
 
 def _export_names(project: Project, graph: Mapping[str, CMakeInfo]) -> dict[str, CMakeInfo]:
@@ -409,9 +655,9 @@ def lock(
             raise CxyError("--check cannot be combined with upgrading")
         _require_current(project, Lock.load(path))
     changed = False
-    for index, profile in enumerate(dict.fromkeys(profiles or [options.profile])):
+    for number, profile in enumerate(dict.fromkeys(profiles or [options.profile])):
         # After the first, the lock has the upgrades, and keeps what the others need.
-        first = index == 0
+        first = number == 0
         changed |= _lock_with(
             project,
             replace(options, profile=profile),
@@ -585,8 +831,10 @@ def _conan_arguments(
     ]
 
 
-def _format_export(project: Project, path: Path, text: str) -> str:
-    draft = project.build_dir / "export" / path.name
+def _format_export(project: Project, path: Path, text: str, key: str | None = None) -> str:
+    """Format a file to be written, which the formatter sees as ``key``, relative to the build
+    directory's drafts, if it is not in the project."""
+    draft = project.build_dir / "export" / (key or _key(project, path))
     write_if_changed(draft, text)
     try:
         return formatting.format_text(text, draft, path, project.manifest.tools)

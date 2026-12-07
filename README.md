@@ -15,6 +15,7 @@ Conan/CMake format so you can share it with people that don't want to use it.
    - `cxy import` reads the CMake and Conan configuration for an existing project and writes `cxy.toml` file that can be used to build with `cxy`.
    - `cxy export` writes `CMakeLists.txt` and `conanfile.py` that can be used to build the project without `cxy`.
    - `cxy package` makes a Conan package of the project, which other projects, with cxy or without, can require.
+   - `cxy recipe` adds the project's version to an index of Conan recipes laid out as conan-center-index, for a private index or a pull request.
    - `cxy import --update` re-imports a project and merges changes into an existing `cxy.toml`.
    - This is essential for my use case (working with non `cxy` users) and a requirement for any tool that want to gain adoption in this space in my opinion.
 
@@ -638,6 +639,71 @@ another compiler, with `--build=missing`, and `conan upload` shares it through a
   export.
 - OpenMP is passed on as the compiler's flag, for GCC, Clang, Intel's compiler and Visual C++.
   Apple's Clang has none.
+- The license files, `LICENSE*` and `COPYING*` in the project root or `package.license-files`, go
+  in the package's `licenses/`. The recipe has the description, license, homepage and topics
+  that `[package]` gives:
+
+```toml
+[package]
+name = "demo"
+version = "1.4.0"
+description = "Reads and writes demo files"
+license = "MIT"                                   # an SPDX expression
+homepage = "https://example.com/demo"
+repository = "https://github.com/me/demo"
+topics = ["files", "parsing"]
+# license-files = ["LICENSE", "NOTICE"]
+# source = "https://example.com/demo-{version}.tar.gz"   # for cxy recipe
+```
+
+`cxy package` then tests the package. Unless the project has a `test_package/` of its own, cxy
+writes one in the build directory: a program that finds the package with CMake, includes a header
+of each library and links them all, which checks the headers, components and links without
+knowing the libraries' API. A project's own, in its root, can test it for real. `--no-test` skips
+the test, and a package of programs alone has none unless the project writes one.
+
+```sh
+cxy test-package                  # test the package in Conan's cache again, without making it
+cxy test-package --debug          # a Debug package, which cxy package --debug makes
+```
+
+### Recipes for an index
+
+```sh
+cxy recipe ../my-index                 # add this version to ../my-index/recipes/demo/
+cxy recipe ../my-index --create        # and build it with conan create, and test it
+conan remote add mine ../my-index --type=local-recipes-index
+```
+
+`cxy package` packages the files in the project folder, as they are. An index of recipes, such as
+[conan-center-index](https://github.com/conan-io/conan-center-index) or a company's own, wants
+recipes that download a release's sources instead, so that it builds the same thing wherever it
+is used. `cxy recipe` writes one, laid out as conan-center-index is:
+
+```
+recipes/demo/
+  config.yml                       # the folder of each version's recipe
+  all/
+    conanfile.py
+    conandata.yml                  # the URL and SHA-256 of each version's source archive
+    cmake/1.4.0/CMakeLists.txt     # what builds 1.4.0, which cxy export would write
+    test_package/                  # the project's own, or the one cxy writes
+```
+
+- The recipe needs `description` and `license` in `[package]`, a license file, and the URL of
+  the source archive: `source`, with `{version}`, or a GitHub `repository`, whose tag `v1.4.0`
+  is 1.4.0's, or `--source`. cxy downloads the archive to record its SHA-256; `--sha256` gives it
+  instead. Push the tag first.
+- The recipe needs neither cxy nor a build system in the archive: it builds with the
+  `CMakeLists.txt` of the version. With `--upstream-cmake`, it uses the one in the archive, which
+  `cxy export` writes, if the project commits it.
+- It has no tests or dev-dependencies, and applies the patches that an index's maintainers may
+  add to `conandata.yml`. cxy keeps what else is in `config.yml` and `conandata.yml`.
+- Versions share a folder's recipe and test_package. When this version's would differ, cxy says
+  so, and `--folder` gives it a folder of its own, as `--folder 2.x`; `--force` changes the
+  shared one.
+- `--url` sets the index's URL, which the recipe gives as its `url`; conan-center-index's is the
+  default.
 
 ## Tools
 

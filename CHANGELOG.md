@@ -10,6 +10,16 @@
   its definitions, system libraries and OpenMP, and `shared` and `fPIC` options. The exported
   `CMakeLists.txt` installs the libraries' headers, configured ones included, in the
   `development` component.
+- `cxy package` tests the package with the project's `test_package/`, or else one that cxy
+  writes in the build directory, which finds the package with CMake, includes a header of each
+  library and links them all; `--no-test` skips it. `cxy test-package` runs the test again,
+  against the package in Conan's cache. Packages carry the project's license files.
+- `cxy recipe INDEX` adds the project's version to an index of recipes laid out as
+  conan-center-index, with a recipe that downloads the version's source archive, recorded with
+  its SHA-256 in `conandata.yml`, and builds it with the version's `CMakeLists.txt`. `--create`
+  builds and tests it.
+- `description`, `license`, `homepage`, `repository`, `topics`, `license-files` and `source` in
+  `[package]`, which package recipes carry.
 - `docs/examples.md`, example projects with their trees and `cxy.toml` files, from the fewest
   settings to dependencies, tests, `[when]` tables and configured files.
 - `[configure.files.NAME]` and `[configure.values]` declare headers that CMake's `configure_file`
